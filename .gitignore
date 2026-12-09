@@ -6,8 +6,11 @@
 *.pem
 *.key
 *.p12
-credentials*
-secrets*
+credentials*.json
+secrets.json
+secrets.toml
+secrets.y*ml
+*.secret
 
 # Python
 __pycache__/
