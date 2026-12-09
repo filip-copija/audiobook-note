@@ -1,0 +1,51 @@
+# Secrets and environment
+.env
+*.env
+.env.*
+!.env.template
+*.pem
+*.key
+*.p12
+credentials*
+secrets*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Build artefacts
+dist/
+build/
+*.egg-info/
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Runtime data
+*.log
+logs/
+models/
+.cache/
+library/
+*.db
+
+# Audio and subtitles (test fixtures are allowed)
+*.mp3
+*.wav
+*.m4b
+*.ogg
+*.srt
+!tests/fixtures/**
+
+# Skill: each user's own private exclusion lists
+skill/audiobook-note/references/praca.md
+skill/audiobook-note/references/prywatne_terminy.txt
