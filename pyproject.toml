@@ -1,0 +1,64 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "notecast"
+dynamic = ["version"]
+description = "Reads audio scripts aloud word for word, transcribes audio and keeps a synced library."
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Notecast contributors" }]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: POSIX :: Linux",
+    "Environment :: X11 Applications :: GTK",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+]
+dependencies = [
+    "edge-tts",
+    "platformdirs",
+    "keyring",
+    "tomli-w",
+]
+
+[project.optional-dependencies]
+piper = ["piper-tts"]
+whisper = ["faster-whisper"]
+gpu = ["nvidia-cublas-cu12", "nvidia-cudnn-cu12==9.*"]
+azure = ["azure-cognitiveservices-speech"]
+gui = ["pywebview"]
+dev = ["pytest", "ruff"]
+
+[project.scripts]
+notecast = "notecast.cli:main"
+
+[tool.hatch.version]
+path = "src/notecast/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/notecast"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+# The skill ships unchanged, so its scripts keep their own style.
+extend-exclude = ["skill"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "D"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "network: needs internet access",
+    "slow: takes more than a few seconds",
+    "gpu: needs an NVIDIA GPU",
+]

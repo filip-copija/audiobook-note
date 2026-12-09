@@ -1,0 +1,45 @@
+"""Command-line interface."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from collections.abc import Sequence
+
+from notecast import __version__, doctor
+from notecast.log import setup_logging
+
+
+def _run_doctor(_args: argparse.Namespace) -> int:
+    return doctor.run_doctor()
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Builds the argument parser with every subcommand."""
+    parser = argparse.ArgumentParser(
+        prog="notecast",
+        description="Read audio scripts aloud, transcribe audio and manage the library.",
+    )
+    parser.add_argument("--version", action="version", version=__version__)
+    subparsers = parser.add_subparsers(dest="command", metavar="COMMAND")
+    doctor_parser = subparsers.add_parser("doctor", help="check the environment and app folders")
+    doctor_parser.set_defaults(handler=_run_doctor)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Runs the CLI.
+
+    Args:
+        argv: Arguments without the program name; None reads ``sys.argv``.
+
+    Returns:
+        The process exit code.
+    """
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if getattr(args, "handler", None) is None:
+        parser.print_help(sys.stderr)
+        return 2
+    setup_logging()
+    return args.handler(args)
