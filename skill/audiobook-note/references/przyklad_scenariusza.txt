@@ -1,0 +1,15 @@
+# TYTUL: Przykład – RSA i krzywe eliptyczne
+# TRYB: lektor
+# GLOSY: L=zenski
+# WERSJA: 1
+
+L: Kryptografia klucza publicznego i jej przyszłość – notatki z 8 grudnia 2026.
+
+[ROZDZIAL: RSA i krzywe eliptyczne]
+L: W skrócie: er-es-a i krzywe eliptyczne opierają się na działaniach łatwych w jedną stronę i bardzo trudnych do odwrócenia. Komputer kwantowy odwraca oba, dlatego świat przechodzi na kryptografię postkwantową.
+L: Er-es-a korzysta z tego, że dwie duże liczby pierwsze łatwo pomnożyć, a ich iloczyn bardzo trudno rozłożyć z powrotem. Klucz prywatny to te dwie liczby, publiczny to ich iloczyn.
+L: Krzywe eliptyczne działają inaczej. Punkt bazowy dodaje się do siebie wiele razy, a liczba powtórzeń jest kluczem prywatnym. Dla tego samego poziomu bezpieczeństwa wystarcza klucz 256-bitowy zamiast 3072-bitowego.
+L: Częste nieporozumienia: rozłożenie liczby er-es-a 896 we wrześniu 2026 to nie złamanie kluczy 2048-bitowych. Te nadal nie zostały złamane, ani klasycznie, ani kwantowo.
+
+[PAUZA: 1]
+L: Najważniejszy wniosek: er-es-a i krzywe eliptyczne są dziś bezpieczne, ale migracja na algorytmy postkwantowe już trwa.

@@ -1,0 +1,7 @@
+# Prywatne terminy wykluczane z notatek (praca, osoby, projekty). Skopiuj jako prywatne_terminy.txt
+# lub ~/.config/audiobook-note/prywatne_terminy.txt. NIE commituj prawdziwego pliku.
+# Jeden regex na linię, bez rozróżniania wielkości liter, całe słowa. Prefiks cs: = surowy regex z rozróżnieniem wielkości.
+nazwa-firmy
+projekt-x
+imie-wspolpracownika\w*
+cs:\bPROJ-\d+\b
