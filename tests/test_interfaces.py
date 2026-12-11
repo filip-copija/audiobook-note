@@ -51,5 +51,6 @@ def test_field_lists_match_design() -> None:
         "id", "kind", "title", "created_at", "duration_s", "engine", "voice", "dir",
         "audio_file", "peaks_file", "line_starts", "script_file", "source_path",
         "transcript_files", "verify_match_pct", "position_s", "opened", "sync_status",
-        "sync_error",
+        "sync_error", "m4b_file", "render_settings",
     ]  # fmt: skip
+    assert library.LOCAL_FIELDS == {"sync_status", "sync_error", "position_s", "opened"}
