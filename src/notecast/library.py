@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime
+import errno
 import json
 import logging
 import os
@@ -35,11 +36,14 @@ import unicodedata
 import uuid
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Literal, get_args
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from notecast.config import Settings
 from notecast.config import load as load_settings
 from notecast.paths import AppPaths
+
+if TYPE_CHECKING:
+    from notecast.jobs import JobContext
 
 EntryKind = Literal["tts", "transcript"]
 SyncStatus = Literal["off", "pending", "synced", "error"]
@@ -588,6 +592,70 @@ class Library:
             [opener, str(folder)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
         )
 
+    def check_move(self, new_root: Path) -> Path:
+        """Checks that the entry folders can move to ``new_root``; returns it resolved.
+
+        Raises:
+            ValueError: If ``new_root`` is a file, lies inside an entry folder,
+                or already holds a folder with an entry's name.
+        """
+        target = new_root.expanduser().resolve()
+        if target == self.root.resolve():
+            return target
+        if target.exists() and not target.is_dir():
+            raise ValueError(f"{target} is not a folder")
+        for entry in self.entries():
+            if target.is_relative_to(entry.dir.resolve()):
+                raise ValueError(f"{target} is inside the entry folder {entry.dir.name}")
+            if (target / entry.dir.name).exists():
+                raise ValueError(f"{target} already has a folder named {entry.dir.name}")
+        return target
+
+    def move_root(self, new_root: Path, ctx: JobContext | None = None) -> int:
+        """Moves every entry folder to ``new_root``, which becomes the library folder.
+
+        Entries store their folder name only, so changing the library folder
+        without moving them would orphan them. Folders move one at a time; a
+        cancel or failure moves the ones already moved back, so every entry is
+        always in exactly one place and the library stays where it was. The
+        caller saves the new ``library.dir`` setting afterwards.
+
+        Args:
+            new_root: The new library folder; created if missing.
+            ctx: Job context for progress and cancellation, if run as a job.
+
+        Returns:
+            The number of entry folders moved.
+
+        Raises:
+            ValueError: See ``check_move``.
+            JobCancelled: If cancelled (everything moved back).
+            OSError: If a folder cannot be moved (everything moved back).
+        """
+        target = self.check_move(new_root)
+        if target == self.root.resolve():
+            return 0
+        entries = self.entries()
+        target.mkdir(parents=True, exist_ok=True)
+        moved: list[str] = []
+        try:
+            for number, entry in enumerate(entries, start=1):
+                if ctx is not None:
+                    ctx.check()
+                if entry.dir.exists():
+                    _move_dir(entry.dir, target / entry.dir.name)
+                    moved.append(entry.dir.name)
+                if ctx is not None:
+                    ctx.report(number / len(entries), entry.title)
+        except BaseException:
+            for name in reversed(moved):
+                _move_dir(target / name, self.root / name)
+            logger.warning("library: move to %s stopped, %d folders moved back", target, len(moved))
+            raise
+        logger.info("library: moved %d entry folders from %s to %s", len(moved), self.root, target)
+        self.root = target
+        return len(moved)
+
     def _conn(self) -> sqlite3.Connection:
         conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
         if conn is None:
@@ -750,6 +818,29 @@ def _copy_as(source: Path, entry_dir: Path, name: str) -> str:
 def _copy_peaks(source: Path, entry_dir: Path) -> str:
     shutil.copy2(source, entry_dir / PEAKS_FILE_NAME)
     return PEAKS_FILE_NAME
+
+
+def _move_dir(source: Path, target: Path) -> None:
+    """Moves a folder; across file systems it is copied under a temp name first.
+
+    The rename at the end means ``target`` appears only when complete, so a
+    failed copy never leaves half a folder under the entry's name.
+    """
+    try:
+        os.rename(source, target)
+        return
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+    partial = target.with_name(f".moving-{target.name}")
+    shutil.rmtree(partial, ignore_errors=True)
+    try:
+        shutil.copytree(source, partial, symlinks=True)
+        os.rename(partial, target)
+    except BaseException:
+        shutil.rmtree(partial, ignore_errors=True)
+        raise
+    shutil.rmtree(source)
 
 
 def _system_trash(path: Path) -> bool:
