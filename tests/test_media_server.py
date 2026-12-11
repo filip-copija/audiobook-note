@@ -169,3 +169,56 @@ def test_stop_closes_the_port(tmp_path: Path) -> None:
         _request(f"http://127.0.0.1:{port}/x")
     with pytest.raises(RuntimeError):
         media.url_for("e1", "audio.mp3")
+
+
+SAMPLE = bytes(range(200)) * 3
+
+
+@pytest.fixture
+def sample_server(tmp_path: Path) -> Iterator[MediaServer]:
+    samples = tmp_path / "samples"
+    samples.mkdir()
+    (samples / "edge-marek.mp3").write_bytes(SAMPLE)
+    (samples / "piper-gosia.wav").write_bytes(b"RIFF" + SAMPLE)
+    (samples / ".ukryty.mp3").write_bytes(SAMPLE)
+    (samples / "notatka.txt").write_text("nie", encoding="utf-8")
+    (tmp_path / "obok.mp3").write_bytes(SAMPLE)  # next to the folder, never served
+    entry = _entry(tmp_path)
+    with MediaServer(lambda entry_id: entry, sample_dir=samples) as media:
+        yield media
+
+
+def test_sample_get_with_range(sample_server: MediaServer) -> None:
+    url = sample_server.sample_url("edge-marek.mp3")
+    assert url.startswith(f"http://127.0.0.1:{sample_server.port}/") and "/sample/" in url
+    status, headers, body = _request(url, headers={"Range": "bytes=100-199"})
+    assert (status, body) == (206, SAMPLE[100:200])
+    assert headers["Content-Range"] == f"bytes 100-199/{len(SAMPLE)}"
+    assert headers["Content-Type"] == "audio/mpeg"
+    status, headers, _ = _request(sample_server.sample_url("piper-gosia.wav"))
+    assert (status, headers["Content-Type"]) == (200, "audio/wav")
+    # Entry routes still work next to the sample route.
+    assert _request(sample_server.url_for("e1", "audio.mp3"))[0] == 200
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["../obok.mp3", "..%2Fobok.mp3", ".ukryty.mp3", "notatka.txt", "brak.mp3", "", "a/b.mp3"],
+)
+def test_sample_outside_the_folder_or_not_audio_is_not_found(
+    sample_server: MediaServer, name: str
+) -> None:
+    base = sample_server.sample_url("x.mp3").rsplit("/", 1)[0]
+    status, _, body = _request(f"{base}/{name}")
+    assert (status, body) == (404, b"")
+
+
+def test_no_sample_route_without_a_folder(server: MediaServer) -> None:
+    assert _request(server.sample_url("edge-marek.mp3"))[0] == 404
+
+
+def test_sample_needs_the_token(sample_server: MediaServer) -> None:
+    good = sample_server.sample_url("edge-marek.mp3")
+    parts = good.split("/")
+    parts[3] = "zly-token"
+    assert _request("/".join(parts))[0] == 404

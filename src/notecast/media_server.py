@@ -8,6 +8,7 @@ carries ``Access-Control-Allow-Origin``. So the UI loads media from here:
   segment, so other local users and web pages cannot guess the URLs;
 * read-only (``GET``/``HEAD``) and limited to the files an entry names: its
   audio, ``audio.m4b`` and ``peaks.json``, resolved inside the entry folder;
+  plus, when a sample folder is given, the voice samples directly inside it;
 * one byte range per request (``a-b``, ``a-``, ``-n``) → 206, or 416.
 """
 
@@ -37,8 +38,12 @@ _TYPES = {
     ".mp3": "audio/mpeg",
     ".m4b": "audio/mp4",
     ".m4a": "audio/mp4",
+    ".wav": "audio/wav",
     ".json": "application/json",
 }
+
+# Engines write MP3 (edge-tts) or WAV (Piper).
+_SAMPLE_SUFFIXES = (".mp3", ".wav")
 
 EntryResolver = Callable[[str], Entry]
 """Returns the entry for an id; raises ``EntryNotFound`` (a ``KeyError``) when there is none."""
@@ -49,13 +54,16 @@ logger = logging.getLogger(__name__)
 class MediaServer:
     """Serves entry media on a loopback port (use as a context manager)."""
 
-    def __init__(self, resolve_entry: EntryResolver) -> None:
+    def __init__(self, resolve_entry: EntryResolver, sample_dir: Path | None = None) -> None:
         """Prepares the server; ``start`` opens the port.
 
         Args:
             resolve_entry: Looks an entry up by id (called on the server's threads).
+            sample_dir: Folder of voice samples served under ``/sample/``; None
+                serves no samples.
         """
         self._resolve_entry = resolve_entry
+        self._sample_dir = sample_dir
         self._token = secrets.token_urlsafe(16)
         self._server: http.server.ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -107,6 +115,14 @@ class MediaServer:
         quoted = "/".join(urllib.parse.quote(part, safe="") for part in (entry_id, file_name))
         return f"http://{HOST}:{self.port}/{self._token}/entry/{quoted}"
 
+    def sample_url(self, name: str) -> str:
+        """Returns the URL of a file in the sample folder.
+
+        Raises:
+            RuntimeError: If the server is not running.
+        """
+        return f"http://{HOST}:{self.port}/{self._token}/sample/{urllib.parse.quote(name, safe='')}"
+
     def __enter__(self) -> MediaServer:
         """Starts the server."""
         return self.start()
@@ -127,9 +143,11 @@ class MediaServer:
             path: The request target without the query string.
         """
         parts = path.split("/")
-        if len(parts) != 5 or parts[0] or not secrets.compare_digest(parts[1], self._token):
+        if len(parts) < 4 or parts[0] or not secrets.compare_digest(parts[1], self._token):
             return None
-        if parts[2] != "entry":
+        if len(parts) == 4 and parts[2] == "sample":
+            return self._sample(urllib.parse.unquote(parts[3]))
+        if len(parts) != 5 or parts[2] != "entry":
             return None
         entry_id, name = (urllib.parse.unquote(part) for part in parts[3:])
         if not entry_id or any(bad in entry_id for bad in ("/", "\\", "..", "\0")):
@@ -147,6 +165,22 @@ class MediaServer:
         if target.parent != folder or not target.is_file():
             return None
         return target
+
+    def _sample(self, name: str) -> Path | None:
+        if self._sample_dir is None or not _plain_name(name):
+            return None
+        if Path(name).suffix.lower() not in _SAMPLE_SUFFIXES:
+            return None
+        folder = self._sample_dir.resolve()
+        target = (folder / name).resolve()
+        if target.parent != folder or not target.is_file():
+            return None
+        return target
+
+
+def _plain_name(name: str) -> bool:
+    # A sample is a file directly in the folder: no separators, no parent or hidden names.
+    return bool(name) and not name.startswith(".") and not any(c in name for c in "/\\\0")
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
