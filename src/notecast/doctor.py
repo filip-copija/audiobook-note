@@ -6,12 +6,17 @@ import dataclasses
 import logging
 import platform
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
 from typing import TextIO
 
+from notecast import config
+from notecast.config import ConfigError, Settings
+from notecast.library import Library
 from notecast.paths import AppPaths
+from notecast.stt import whisper
 
 MIN_PYTHON = (3, 11)
 _VERSION_TIMEOUT_S = 10
@@ -87,13 +92,65 @@ def check_dirs_writable(paths: AppPaths) -> Check:
     return Check("app dirs", True, f"{len(paths.all_dirs())} dirs writable")
 
 
+def check_config(paths: AppPaths) -> tuple[Check, Settings]:
+    """Checks that ``config.toml`` parses; returns the settings (defaults if it does not)."""
+    try:
+        settings = config.load(paths)
+    except ConfigError as exc:
+        return Check("config", False, f"{exc}; fix or delete the file"), Settings()
+    path = config.config_path(paths)
+    detail = str(path) if path.exists() else "no config.toml yet; using defaults"
+    return Check("config", True, detail), settings
+
+
+def check_cuda() -> Check:
+    """Reports whether CTranslate2 sees an NVIDIA GPU (optional: CPU works too)."""
+    count = whisper.cuda_device_count()
+    if count == 0:
+        return Check("cuda", False, "no CUDA device; Whisper runs on the CPU (int8)", False)
+    return Check("cuda", True, f"{count} device(s); Whisper uses float16 on the GPU", False)
+
+
+def check_whisper_model(settings: Settings, paths: AppPaths) -> Check:
+    """Checks that the Whisper model for the configured device is downloaded."""
+    if not whisper.WhisperEngine.is_installed():
+        return Check("whisper model", False, "faster-whisper not installed: .[whisper]", False)
+    try:
+        device = whisper.resolve_device(settings.stt.device)
+    except ValueError as exc:
+        return Check("whisper model", False, str(exc), False)
+    model = settings.stt.model_gpu if device == "cuda" else settings.stt.model_cpu
+    if whisper.model_cached(model, paths):
+        return Check("whisper model", True, f"{model} ({device}) cached", False)
+    detail = f"{model} ({device}) not downloaded; the first transcription downloads it"
+    return Check("whisper model", False, detail, False)
+
+
+def check_library(settings: Settings, paths: AppPaths) -> Check:
+    """Opens the library (creating it if needed) and runs ``PRAGMA quick_check``."""
+    try:
+        with Library.open(settings, paths) as library:
+            result = library.quick_check()
+            count = len(library.entries())
+    except (sqlite3.Error, OSError, RuntimeError) as exc:
+        return Check("library", False, f"cannot open the library: {exc}")
+    if result != "ok":
+        return Check("library", False, f"database damaged: {result}")
+    return Check("library", True, f"{count} entries, integrity ok ({library.root})")
+
+
 def run_checks(paths: AppPaths) -> list[Check]:
     """Runs every health check in display order."""
+    config_check, settings = check_config(paths)
     return [
         check_python(),
         check_binary("ffmpeg"),
         check_binary("ffprobe"),
         check_dirs_writable(paths),
+        config_check,
+        check_library(settings, paths),
+        check_cuda(),
+        check_whisper_model(settings, paths),
     ]
 
 
