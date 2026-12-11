@@ -55,6 +55,9 @@ class Job:
         message: Last progress message for the user.
         result: Return value of the job function once done.
         error: ``"ExceptionType: message"`` once failed.
+        data: Structured progress for the UI, e.g. ``{"line": 4, "lines": 6,
+            "cached": 2}`` or ``{"phase": "encoding"}``; each report merges
+            its keys into it.
     """
 
     id: str
@@ -64,6 +67,7 @@ class Job:
     message: str = ""
     result: Any = None
     error: str | None = None
+    data: dict[str, Any] = dataclasses.field(default_factory=dict)
 
 
 class JobContext:
@@ -93,9 +97,19 @@ class JobContext:
         if self.cancelled:
             raise JobCancelled
 
-    def report(self, progress: float, message: str | None = None) -> None:
-        """Updates progress (clamped to 0–1) and, if given, the message."""
-        self._manager._update(self._job_id, progress=min(max(progress, 0.0), 1.0), message=message)
+    def report(
+        self, progress: float, message: str | None = None, *, data: dict[str, Any] | None = None
+    ) -> None:
+        """Updates progress (clamped to 0–1) and, if given, the message and data.
+
+        Args:
+            progress: Fraction done.
+            message: New message; None keeps the last one.
+            data: Keys merged into ``Job.data``; None leaves it as it is.
+        """
+        self._manager._update(
+            self._job_id, progress=min(max(progress, 0.0), 1.0), message=message, data=data
+        )
 
 
 @dataclasses.dataclass
@@ -149,12 +163,12 @@ class JobManager:
             KeyError: If the id is unknown.
         """
         with self._lock:
-            return dataclasses.replace(self._entries[job_id].job)
+            return _snapshot(self._entries[job_id].job)
 
     def list(self) -> list[Job]:
         """Returns snapshots of all jobs in submission order."""
         with self._lock:
-            return [dataclasses.replace(entry.job) for entry in self._entries.values()]
+            return [_snapshot(entry.job) for entry in self._entries.values()]
 
     def cancel(self, job_id: str) -> bool:
         """Requests cancellation.
@@ -189,7 +203,7 @@ class JobManager:
         """
         with self._lock:
             self._lock.wait_for(lambda: self._entries[job_id].job.status in FINISHED, timeout)
-            return dataclasses.replace(self._entries[job_id].job)
+            return _snapshot(self._entries[job_id].job)
 
     def shutdown(self, wait: bool = True) -> None:
         """Cancels pending and running jobs and stops the worker.
@@ -208,6 +222,8 @@ class JobManager:
     def _update(self, job_id: str, **changes: Any) -> None:
         with self._lock:
             job = self._entries[job_id].job
+            if (data := changes.pop("data", None)) is not None:
+                job.data = {**job.data, **data}
             for key, value in changes.items():
                 if value is not None:
                     setattr(job, key, value)
@@ -230,6 +246,11 @@ class JobManager:
                 self._update(job_id, status=JobStatus.FAILED, error=f"{type(exc).__name__}: {exc}")
             else:
                 self._update(job_id, status=JobStatus.DONE, progress=1.0, result=result)
+
+
+def _snapshot(job: Job) -> Job:
+    # A copy of the data dict too, so a caller can never change the live job.
+    return dataclasses.replace(job, data=dict(job.data))
 
 
 @contextlib.contextmanager

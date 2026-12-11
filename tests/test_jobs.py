@@ -33,6 +33,29 @@ def test_progress_reaches_one(manager: JobManager) -> None:
     assert seen == [0.25, 0.5, 0.75, 1.0]
 
 
+def test_report_merges_structured_data_into_snapshots(manager: JobManager) -> None:
+    snapshots = []
+
+    def work(ctx: JobContext) -> None:
+        ctx.report(0.1, "linia", data={"line": 1, "lines": 3, "cached": 0})
+        snapshots.append(manager.get(ctx.job_id))
+        ctx.report(0.9, "encoding", data={"phase": "encoding", "line": 3})
+        snapshots.append(manager.get(ctx.job_id))
+        ctx.report(0.95)  # no data: keeps what is there
+
+    job = manager.wait(manager.submit("test", work), TIMEOUT_S)
+    assert snapshots[0].data == {"line": 1, "lines": 3, "cached": 0}
+    assert job.data == {"line": 3, "lines": 3, "cached": 0, "phase": "encoding"}
+    snapshots[1].data["line"] = 99  # a snapshot is a copy
+    assert manager.get(job.id).data["line"] == 3
+    assert manager.get(job.id).message == "encoding"
+
+
+def test_new_job_has_empty_data(manager: JobManager) -> None:
+    job = manager.wait(manager.submit("test", lambda ctx: None), TIMEOUT_S)
+    assert job.data == {}
+
+
 def test_cancel_running_job(manager: JobManager) -> None:
     started = threading.Event()
 

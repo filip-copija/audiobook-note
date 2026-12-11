@@ -13,9 +13,10 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import inspect
 import logging
 import tempfile
-from collections.abc import Collection, Iterator
+from collections.abc import Callable, Collection, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -88,6 +89,8 @@ class _Phase(JobContext):
         self._parent = parent
         self._start = start
         self._end = end
+        # Contexts written before structured progress take (progress, message) only.
+        self._forward_data = _accepts_data(parent.report)
 
     @property
     def job_id(self) -> str:
@@ -103,10 +106,23 @@ class _Phase(JobContext):
         """Raises ``JobCancelled`` if the wrapped job was asked to cancel."""
         self._parent.check()
 
-    def report(self, progress: float, message: str | None = None) -> None:
-        """Reports ``progress`` of this step as progress of the whole job."""
-        fraction = min(max(progress, 0.0), 1.0)
-        self._parent.report(self._start + (self._end - self._start) * fraction, message)
+    def report(
+        self, progress: float, message: str | None = None, *, data: dict[str, Any] | None = None
+    ) -> None:
+        """Reports ``progress`` of this step as progress of the whole job (``data`` as is)."""
+        overall = self._start + (self._end - self._start) * min(max(progress, 0.0), 1.0)
+        if self._forward_data:
+            self._parent.report(overall, message, data=data)
+        else:
+            self._parent.report(overall, message)
+
+
+def _accepts_data(report: Callable[..., None]) -> bool:
+    try:
+        params = inspect.signature(report).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(p.name == "data" or p.kind is inspect.Parameter.VAR_KEYWORD for p in params)
 
 
 def default_stt(settings: STTSettings, paths: AppPaths | None = None) -> STTEngine:
