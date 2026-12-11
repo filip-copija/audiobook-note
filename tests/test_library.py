@@ -54,7 +54,7 @@ def test_migration_from_empty_db(isolated_home: Path, lib: Library) -> None:
     assert lib.db_path == isolated_home / "data" / "library.db"
     assert lib.root == isolated_home / "library"
     conn = sqlite3.connect(lib.db_path)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == library.SCHEMA_VERSION == 1
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == library.SCHEMA_VERSION == 2
     assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     columns = [row[1] for row in conn.execute("PRAGMA table_info(entries)")]
     conn.close()
@@ -102,12 +102,16 @@ def test_add_copies_files_and_meta_matches_row(tmp_path: Path, lib: Library) -> 
     meta = _meta(entry)
     assert meta == entry.meta_dict()
     assert meta["dir"] == entry.id
+    assert meta["source_path"] == "s.txt"
     assert library.LOCAL_FIELDS.isdisjoint(meta)
+    assert {"position_s", "opened"} <= library.LOCAL_FIELDS
     row = _row(lib, entry.id)
     assert row == {
         **meta,
         "line_starts": json.dumps(meta["line_starts"]),
         "transcript_files": json.dumps(meta["transcript_files"]),
+        "source_path": str(script),
+        "position_s": 0.0,
         "opened": 0,
         "sync_status": "off",
         "sync_error": None,
@@ -362,3 +366,135 @@ def test_module_add_entry_uses_default_library(tmp_path: Path, isolated_home: Pa
     entry = library.add_entry("tts", "t", _file(tmp_path / "a.mp3"), duration_s=1.0, engine="piper")
     assert entry.dir.parent == AppPaths.from_env().library_dir
     assert Library.open().get(entry.id) == entry
+
+
+def test_migration_from_schema_1_keeps_entries(tmp_path: Path, isolated_home: Path) -> None:
+    db = isolated_home / "data" / "library.db"
+    db.parent.mkdir(parents=True)
+    conn = sqlite3.connect(db)
+    conn.executescript(library._MIGRATIONS[0] + "PRAGMA user_version = 1;")
+    conn.execute(
+        "INSERT INTO entries (id, kind, title, created_at, duration_s, engine, voice, dir,"
+        " audio_file) VALUES ('e1', 'tts', 'Stary', '2026-12-01T10:00:00+00:00', 3.0, 'edge',"
+        " 'v', 'e1', 'audio.mp3')"
+    )
+    conn.commit()
+    conn.close()
+
+    lib = Library.open()
+    entry = lib.get("e1")
+    assert (entry.title, entry.m4b_file, entry.render_settings) == ("Stary", None, None)
+    conn = sqlite3.connect(db)
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+    columns = [row[1] for row in conn.execute("PRAGMA table_info(entries)")]
+    conn.close()
+    assert columns[-2:] == ["m4b_file", "render_settings"]
+
+
+def test_m4b_and_render_settings_round_trip(tmp_path: Path, lib: Library) -> None:
+    m4b = _file(tmp_path / "in" / "x.M4B", "m4b audio")
+    settings = {"engine": "edge", "voice": "", "rate_pct": -10, "m4b": True, "głos": "Żaneta"}
+    entry = _add(lib, tmp_path, m4b_path=m4b, render_settings=settings)
+    assert entry.m4b_file == "audio.m4b"
+    assert (entry.dir / "audio.m4b").read_text() == "m4b audio"
+    assert entry.render_settings == settings
+    reloaded = Library.open().get(entry.id)
+    assert reloaded == entry
+    meta = _meta(entry)
+    assert (meta["m4b_file"], meta["render_settings"]) == ("audio.m4b", settings)
+    assert json.loads(_row(lib, entry.id)["render_settings"]) == settings  # type: ignore[arg-type]
+
+    plain = _add(lib, tmp_path, "Bez")
+    assert (plain.m4b_file, plain.render_settings) == (None, None)
+    assert _row(lib, plain.id)["render_settings"] is None
+
+    with pytest.raises(ValueError, match="M4B already"):
+        lib.add_entry("transcript", "t", m4b, duration_s=1, engine="e", m4b_path=m4b)
+
+
+def test_set_verify_writes_report(tmp_path: Path, lib: Library) -> None:
+    entry = _add(lib, tmp_path)
+    report = {"match_pct": 96.5, "diffs": [{"op": "changed", "script_words": ["zażółć"]}]}
+    updated = lib.set_verify(entry.id, 96.5, report)
+    assert updated.verify_match_pct == 96.5
+    assert lib.get(entry.id).verify_match_pct == 96.5
+    raw = (entry.dir / library.VERIFY_FILE_NAME).read_text(encoding="utf-8")
+    assert "zażółć" in raw  # UTF-8, not \u escapes
+    assert json.loads(raw) == report
+    assert _meta(updated)["verify_match_pct"] == 96.5
+    assert not [p for p in entry.dir.iterdir() if p.name.endswith(".tmp")]
+    with pytest.raises(EntryNotFound):
+        lib.set_verify("nope", 1.0, {})
+
+
+def test_replace_audio_swaps_m4b_and_drops_stale_verify(tmp_path: Path, lib: Library) -> None:
+    entry = _add(lib, tmp_path, m4b_path=_file(tmp_path / "in" / "old.m4b", "old m4b"))
+    lib.set_verify(entry.id, 90.0, {"match_pct": 90.0, "diffs": []})
+    new_mp3 = _file(tmp_path / "regen" / "out.mp3", "new audio")
+    new_m4b = _file(tmp_path / "regen" / "out.m4b", "new m4b")
+
+    updated = lib.replace_audio(entry.id, new_mp3, m4b_path=new_m4b)
+    assert updated.m4b_file == "audio.m4b"
+    assert (entry.dir / "audio.m4b").read_text() == "new m4b"
+    assert not new_m4b.exists()
+    assert updated.verify_match_pct is None
+    assert not (entry.dir / library.VERIFY_FILE_NAME).exists()
+    trashed = sorted(p.read_text() for p in (lib.root / library.TRASH_DIR_NAME).iterdir())
+    assert len(trashed) == 3 and "old m4b" in trashed and "audio" in trashed
+
+    # Without a new M4B the stale one is dropped, not kept next to new audio.
+    dropped = lib.replace_audio(entry.id, _file(tmp_path / "regen" / "2.mp3", "third"))
+    assert dropped.m4b_file is None
+    assert not (entry.dir / "audio.m4b").exists()
+    with pytest.raises(FileNotFoundError):
+        lib.replace_audio(entry.id, new_mp3, m4b_path=tmp_path / "missing.m4b")
+
+
+def test_export_includes_m4b(tmp_path: Path, lib: Library) -> None:
+    entry = _add(lib, tmp_path, "Lekcja", m4b_path=_file(tmp_path / "in" / "a.m4b", "m4b"))
+    assert [p.name for p in lib.export(entry.id, tmp_path / "out")] == ["Lekcja.mp3", "Lekcja.m4b"]
+
+
+def test_position_and_opened_stay_out_of_meta(tmp_path: Path, lib: Library) -> None:
+    entry = _add(lib, tmp_path, source_path=Path("/home/someone/notatki/skrypt.txt"))
+    meta_file = entry.dir / library.META_FILE_NAME
+    before, mtime = meta_file.read_bytes(), meta_file.stat().st_mtime_ns
+    meta = json.loads(before)
+    assert "position_s" not in meta and "opened" not in meta
+    assert meta["source_path"] == "skrypt.txt"
+    assert lib.get(entry.id).source_path == "/home/someone/notatki/skrypt.txt"
+
+    lib.set_sync_status(entry.id, "synced")
+    assert lib.set_position(entry.id, 33.0).position_s == 33.0
+    assert lib.mark_opened(entry.id).opened is True
+    assert meta_file.read_bytes() == before
+    assert meta_file.stat().st_mtime_ns == mtime
+    reloaded = lib.get(entry.id)
+    assert (reloaded.position_s, reloaded.opened, reloaded.sync_status) == (33.0, True, "synced")
+
+
+@pytest.mark.parametrize("change", ["rename", "replace_audio", "set_verify"])
+def test_content_changes_make_a_synced_entry_pending(
+    change: str, tmp_path: Path, lib: Library
+) -> None:
+    entry = _add(lib, tmp_path)
+    lib.set_sync_status(entry.id, "synced")
+    if change == "rename":
+        updated = lib.rename(entry.id, "Nowy")
+    elif change == "replace_audio":
+        # Same name, no new duration: meta.json stays equal, yet the audio changed.
+        updated = lib.replace_audio(entry.id, _file(tmp_path / "r" / "n.mp3", "new"))
+    else:
+        updated = lib.set_verify(entry.id, 99.0, {"match_pct": 99.0, "diffs": []})
+    assert (updated.sync_status, updated.sync_error) == ("pending", None)
+    assert lib.get(entry.id).sync_status == "pending"
+
+
+def test_content_change_keeps_other_sync_states(tmp_path: Path, lib: Library) -> None:
+    entry = _add(lib, tmp_path)
+    assert lib.rename(entry.id, "A").sync_status == "off"
+    lib.set_sync_status(entry.id, "error", "boom")
+    assert (lib.rename(entry.id, "B").sync_status, lib.get(entry.id).sync_error) == (
+        "error",
+        "boom",
+    )

@@ -10,6 +10,19 @@ anything sent to synthesis is changed. Two levels are used:
 A difference that disappears in the spelling form ("256-bitowy" heard as
 "256 bitowy", "er-es-a" as "RSA") is a ``spelling`` diff: same sound,
 different notation, no action needed and no effect on ``match_pct``.
+
+Two number rules also give ``spelling``, because Whisper writes spoken Polish
+numbers inconsistently and TTS engines read dates in full:
+
+* a ``changed`` block whose script words all contain a digit and whose heard
+  words contain a digit ("2026" heard as "2 1026", "3072-bitowego" as
+  "1072 -trójbitowego");
+* an ``extra`` "roku" right after a script word with a digit (edge-tts reads
+  "8 grudnia 2026." as "... dwa tysiące dwudziestego szóstego roku"); Whisper
+  also writes that added word as "rok" or "r.".
+
+The cost: a number misheard as another number is not reported. A number that
+was not heard at all, or heard without digits, is still reported.
 """
 
 from __future__ import annotations
@@ -33,6 +46,9 @@ _OPS: dict[str, DiffOp] = {"delete": "missing", "insert": "extra", "replace": "c
 _HYPHENS_RE = re.compile(r"[‐‑‒–—]")
 _NOT_WORD_RE = re.compile(r"[^\w-]+")
 _NOT_ALNUM_RE = re.compile(r"[\W_]+")
+_DIGIT_RE = re.compile(r"\d")
+# The word a TTS engine adds when it reads a year aloud, as Whisper writes it (base forms).
+DATE_WORDS = frozenset({"roku", "rok", "r"})
 
 
 @dataclasses.dataclass(frozen=True)
@@ -105,8 +121,11 @@ def _classify(
     diffs = []
     for tag, a1, a2, b1, b2 in matcher.get_opcodes():
         s_words, h_words = script_part[a1:a2], heard_part[b1:b2]
+        previous = expected[i1 + a1 - 1] if i1 + a1 > 0 else None
         if tag == "equal" or _joined(s_words) == _joined(h_words):
             op: DiffOp = "spelling"
+        elif _same_number(_OPS[tag], s_words, h_words, previous):
+            op = "spelling"
         else:
             op = _OPS[tag]
         diffs.append(
@@ -119,6 +138,25 @@ def _classify(
             )
         )
     return diffs
+
+
+def _same_number(
+    op: DiffOp, s_words: Sequence[_Token], h_words: Sequence[_Token], previous: _Token | None
+) -> bool:
+    """Applies the number rules from the module docstring."""
+    if op == "changed":
+        return all(_has_digit(t) for t in s_words) and any(_has_digit(t) for t in h_words)
+    if op == "extra":
+        return (
+            previous is not None
+            and _has_digit(previous)
+            and all(t.base in DATE_WORDS for t in h_words)
+        )
+    return False
+
+
+def _has_digit(token: _Token) -> bool:
+    return _DIGIT_RE.search(token.raw) is not None
 
 
 def _joined(tokens: Sequence[_Token]) -> str:

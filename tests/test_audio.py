@@ -166,3 +166,53 @@ def test_peaks_more_buckets_than_samples(tmp_path: Path) -> None:
     assert len(values) == 500
     with pytest.raises(ValueError):
         audio.peaks(tmp_path / "a.wav", buckets=0)
+
+
+def _ffmpeg(*args: str) -> None:
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *args], check=True)
+
+
+def _video(path: Path, with_audio: bool = True) -> Path:
+    sources = ["-f", "lavfi", "-i", "testsrc=d=1:s=64x48:r=10"]
+    if with_audio:
+        sources += ["-f", "lavfi", "-i", "sine=d=1", "-shortest", "-c:a", "aac"]
+    _ffmpeg(*sources, "-c:v", "libx264", "-pix_fmt", "yuv420p", str(path))
+    return path
+
+
+def _streams(path: Path) -> list[dict]:
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(path)],
+        check=True,
+        capture_output=True,
+    ).stdout
+    return json.loads(out)["streams"]
+
+
+def test_has_video(tmp_path: Path) -> None:
+    assert audio.has_video(_video(tmp_path / "v.mp4")) is True
+    mp3 = _tone(tmp_path / "a.mp3", 1.0)
+    assert audio.has_video(mp3) is False
+    cover = tmp_path / "c.png"
+    _ffmpeg("-f", "lavfi", "-i", "color=c=red:s=16x16", "-frames:v", "1", str(cover))
+    with_cover = tmp_path / "okladka.mp3"
+    _ffmpeg("-i", str(mp3), "-i", str(cover), "-map", "0", "-map", "1", "-c", "copy",
+            "-disposition:v", "attached_pic", "-id3v2_version", "3", str(with_cover))  # fmt: skip
+    assert [s["codec_type"] for s in _streams(with_cover)] == ["audio", "video"]
+    assert audio.has_video(with_cover) is False  # a cover picture is not a video
+    bad = tmp_path / "zly.mp4"
+    bad.write_bytes(b"not media")
+    with pytest.raises(audio.AudioError):
+        audio.has_video(bad)
+
+
+def test_extract_audio(tmp_path: Path) -> None:
+    (tmp_path / "out").mkdir()
+    out = audio.extract_audio(_video(tmp_path / "v.mkv"), tmp_path / "out" / "a.mp3")
+    assert out == tmp_path / "out" / "a.mp3"
+    [stream] = _streams(out)
+    assert (stream["codec_type"], stream["codec_name"], stream["channels"]) == ("audio", "mp3", 1)
+    assert int(stream["sample_rate"]) == audio.SAMPLE_RATE
+    assert audio.duration(out) == pytest.approx(1.0, abs=0.2)  # MP3 encoder padding
+    with pytest.raises(audio.AudioError):
+        audio.extract_audio(_video(tmp_path / "cisza.mp4", with_audio=False), tmp_path / "x.mp3")
