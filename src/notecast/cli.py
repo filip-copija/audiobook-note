@@ -6,8 +6,9 @@ import argparse
 import sys
 from collections.abc import Callable, Sequence
 
-from notecast import __version__, doctor
+from notecast import __version__, doctor, library_commands
 from notecast.log import setup_logging
+from notecast.stt import commands as stt_commands
 
 
 def _run_doctor(_args: argparse.Namespace) -> int:
@@ -24,6 +25,8 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", metavar="COMMAND")
     doctor_parser = subparsers.add_parser("doctor", help="check the environment and app folders")
     doctor_parser.set_defaults(handler=_run_doctor)
+    stt_commands.register(subparsers)
+    library_commands.register(subparsers)
     return parser
 
 
