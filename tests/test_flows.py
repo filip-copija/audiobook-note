@@ -84,6 +84,7 @@ class Ctx:
     def __init__(self, cancel_after: int | None = None) -> None:
         self.cancel_after = cancel_after
         self.reports: list[tuple[float, str | None]] = []
+        self.data: list[dict[str, Any]] = []
 
     @property
     def cancelled(self) -> bool:
@@ -93,8 +94,12 @@ class Ctx:
         if self.cancelled:
             raise JobCancelled
 
-    def report(self, progress: float, message: str | None = None) -> None:
+    def report(
+        self, progress: float, message: str | None = None, *, data: dict[str, Any] | None = None
+    ) -> None:
         self.reports.append((progress, message))
+        if data is not None:
+            self.data.append(data)
 
 
 @pytest.fixture(autouse=True)
@@ -374,3 +379,30 @@ def test_two_voice_render_keeps_the_voices_mapping(tmp_path: Path, tts: ToneEngi
     entry = _read(script, tts).entry
     assert entry.voice == "pl-PL-ZofiaNeural, pl-PL-MarekNeural"
     assert entry.render_settings is not None and entry.render_settings["voice"] == ""
+
+
+def test_read_forwards_structured_progress(script: Path, tts: ToneEngine) -> None:
+    ctx = Ctx()
+    flows.read_to_library(script, RenderSettings(), Settings(), ctx, tts_engine=tts)  # type: ignore[arg-type]
+    lines = [d for d in ctx.data if "phase" not in d]
+    total = lines[0]["lines"]
+    assert [d["line"] for d in lines] == list(range(1, total + 1))
+    assert {"phase": "encoding", "line": total, "lines": total, "cached": 0} in ctx.data
+    assert ctx.data[-1] == {"phase": "waveform"}
+
+
+def test_context_without_data_parameter_still_works(script: Path, tts: ToneEngine) -> None:
+    reports: list[tuple[float, str | None]] = []
+
+    class OldCtx:
+        job_id = "old"
+        cancelled = False
+
+        def check(self) -> None:
+            return None
+
+        def report(self, progress: float, message: str | None = None) -> None:
+            reports.append((progress, message))
+
+    flows.read_to_library(script, RenderSettings(), Settings(), OldCtx(), tts_engine=tts)  # type: ignore[arg-type]
+    assert reports and reports[-1][1] == "waveform"

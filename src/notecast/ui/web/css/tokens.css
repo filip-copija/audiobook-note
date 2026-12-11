@@ -1,0 +1,58 @@
+/*
+ * Notecast design tokens. One theme only: a dark walnut radio with a lit glass screen.
+ * Contrast (WCAG 2.1): every text pair is at least 4.5:1, control borders at least 3:1.
+ */
+:root {
+  color-scheme: dark;
+
+  /* Wood and metal (the cabinet) */
+  --wood: #1f0f07;             /* dark lacquered walnut */
+  --wood-dark: #140903;
+  --wood-edge: #0b0402;
+  --gold: #e2bd66;             /* gold leaf: labels, rings, scales; 10.4:1 on --wood */
+  --gold-hi: #f5dc9a;
+  --gold-dim: #9c7a35;
+  --gold-line: #a3864f;        /* hairline borders on glass, 4.1:1 on --glass (3:1 needed) */
+
+  /* Glass screen */
+  --glass: #33291f;
+  --glass-2: #3c3126;          /* raised rows, inputs */
+  --glass-hover: #463a2d;
+  --glass-line: #4a3c2b;       /* gold-tinted hairlines, decoration only */
+  --text: #f6ecd6;             /* 12.1:1 on --glass */
+  --muted: #cdbd9f;            /* 7.7:1 on --glass, 6.9:1 on --glass-2 */
+  --amber: #f2bf62;            /* accent, played wave; 8.4:1 on --glass */
+  --amber-soft: rgba(242, 191, 98, 0.14);
+  --needle: #f26d4d;           /* playhead, progress start; 4.8:1 on --glass */
+  --ok: #92dfa2;
+  --warn: #f2c14e;
+  --err: #ff9a85;              /* 6.9:1 on --glass */
+  --err-soft: rgba(255, 120, 95, 0.16);
+  --focus: #9fc4ff;
+
+  /* Piano keys and knobs */
+  --bakelite: #1b140f;
+
+  /* Type: system fonts only, nothing loaded from the network */
+  --font-ui: system-ui, Ubuntu, Cantarell, "Noto Sans", "DejaVu Sans", sans-serif;
+  --font-serif: ui-serif, "Noto Serif", "DejaVu Serif", Georgia, serif;
+  --font-mono: ui-monospace, "Ubuntu Mono", "DejaVu Sans Mono", monospace;
+  --fs-xs: 11px;
+  --fs-s: 12px;
+  --fs-m: 13px;
+  --fs-l: 15px;
+  --fs-title: 19px;
+  --fs-big: 30px;
+
+  /* Spacing and shape */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 28px;
+  --r-glass: 16px;
+  --r-row: 8px;
+  --r-control: 6px;
+  --control-h: 30px;
+}

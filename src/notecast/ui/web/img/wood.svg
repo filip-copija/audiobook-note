@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="640" viewBox="0 0 900 640">
+  <!-- Walnut veneer: stretched noise gives the grain, a slow second noise bends it into figure. -->
+  <filter id="dark" x="-120" y="0" width="1140" height="640" filterUnits="userSpaceOnUse">
+    <feTurbulence type="fractalNoise" baseFrequency="0.0032 0.095" numOctaves="3" seed="4" result="grain"/>
+    <feTurbulence type="fractalNoise" baseFrequency="0.004 0.009" numOctaves="2" seed="11" result="warp"/>
+    <feDisplacementMap in="grain" in2="warp" scale="70" xChannelSelector="R" yChannelSelector="G" result="bent"/>
+    <feColorMatrix in="bent" type="matrix" values="0 0 0 0 0.03  0 0 0 0 0.012  0 0 0 0 0.004  -3.2 0 0 0 1.9"/>
+  </filter>
+  <filter id="light" x="-120" y="0" width="1140" height="640" filterUnits="userSpaceOnUse">
+    <feTurbulence type="fractalNoise" baseFrequency="0.0025 0.14" numOctaves="2" seed="21" result="grain"/>
+    <feTurbulence type="fractalNoise" baseFrequency="0.004 0.009" numOctaves="2" seed="11" result="warp"/>
+    <feDisplacementMap in="grain" in2="warp" scale="70" xChannelSelector="R" yChannelSelector="G" result="bent"/>
+    <feColorMatrix in="bent" type="matrix" values="0 0 0 0 0.5  0 0 0 0 0.28  0 0 0 0 0.14  2.6 0 0 0 -1.32"/>
+  </filter>
+  <rect width="900" height="640" fill="#241108"/>
+  <rect x="-120" width="1140" height="640" filter="url(#light)" opacity="0.55"/>
+  <rect x="-120" width="1140" height="640" filter="url(#dark)"/>
+</svg>

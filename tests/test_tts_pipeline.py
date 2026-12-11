@@ -3,6 +3,7 @@ import json
 import math
 import shutil
 import subprocess
+import time
 import wave
 from collections.abc import Callable
 from pathlib import Path
@@ -229,6 +230,82 @@ def test_cancel_mid_render_leaves_no_output(tmp_path: Path) -> None:
     assert list(out.parent.iterdir()) == []
     # The lines finished before the cancel stay cached, so a rerun resumes.
     assert len(list(cache.root.rglob("*.wav"))) == 2
+
+
+class RecordingCtx:
+    """Collects progress reports; never cancelled."""
+
+    job_id = "rec"
+    cancelled = False
+
+    def __init__(self) -> None:
+        self.messages: list[str | None] = []
+        self.data: list[dict[str, Any]] = []
+
+    def check(self) -> None:
+        return None
+
+    def report(
+        self, progress: float, message: str | None = None, *, data: dict[str, Any] | None = None
+    ) -> None:
+        self.messages.append(message)
+        self.data.append(data or {})
+
+
+def _render_recorded(tmp_path: Path, engine: TTSEngine) -> RecordingCtx:
+    ctx = RecordingCtx()
+    pipeline.render(
+        parse(SCRIPT), SETTINGS, ctx,  # type: ignore[arg-type]
+        out_path=tmp_path / "out" / "x.mp3", cache=LineCache(tmp_path / "cache"), engine=engine,
+    )  # fmt: skip
+    return ctx
+
+
+def test_progress_data_per_line_then_phases(tmp_path: Path) -> None:
+    first = _render_recorded(tmp_path, FakeEngine())
+    total = len(parse(SCRIPT).utterances)
+    per_line = first.data[:total]
+    assert per_line == [{"line": n, "lines": total, "cached": 0} for n in range(1, total + 1)]
+    assert first.data[total:] == [
+        {"line": total, "lines": total, "cached": 0, "phase": "encoding"},
+        {"phase": "waveform"},
+    ]
+    # The CLI progress line reads only the messages; they did not change.
+    assert first.messages[0] == "line 4 (1/4)"
+    assert first.messages[total:] == ["encoding", "waveform"]
+
+    second = _render_recorded(tmp_path, FakeEngine())
+    encoding = second.data[total]
+    assert encoding["phase"] == "encoding" and encoding["cached"] == encoding["lines"] == total
+    assert [d["cached"] for d in second.data[:total]] == list(range(total))
+
+
+def test_cancel_during_encoding_stops_ffmpeg_and_leaves_no_output(tmp_path: Path) -> None:
+    # Ten one-minute pauses make the encode long enough to cancel in the middle of it.
+    script = parse("# TYTUL: Długo\nL: Start.\n" + "[PAUZA: 60]\n" * 10 + "L: Koniec.\n")
+    out = tmp_path / "out" / "x.mp3"
+    manager = JobManager()
+    try:
+        job_id = manager.submit(
+            "tts",
+            lambda ctx: pipeline.render(
+                script, SETTINGS, ctx, out_path=out, cache=LineCache(tmp_path / "cache"),
+                engine=FakeEngine(),
+            ),
+        )  # fmt: skip
+        deadline = time.monotonic() + 30
+        while manager.get(job_id).message != "encoding" and time.monotonic() < deadline:
+            time.sleep(0.02)
+        time.sleep(0.2)  # inside the first ffmpeg step
+        cancelled_at = time.monotonic()
+        manager.cancel(job_id)
+        job = manager.wait(job_id, timeout=30)
+        latency = time.monotonic() - cancelled_at
+    finally:
+        manager.shutdown()
+    assert job.status is JobStatus.CANCELLED
+    assert latency < 1.0
+    assert list(out.parent.iterdir()) == []
 
 
 def test_engine_failure_is_resumable(tmp_path: Path) -> None:

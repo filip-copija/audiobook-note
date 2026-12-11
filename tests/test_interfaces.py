@@ -2,7 +2,7 @@ import dataclasses
 
 import pytest
 
-from notecast import library
+from notecast import jobs, library
 from notecast.stt import base as stt_base
 from notecast.tts import base as tts_base
 
@@ -54,3 +54,6 @@ def test_field_lists_match_design() -> None:
         "sync_error", "m4b_file", "render_settings",
     ]  # fmt: skip
     assert library.LOCAL_FIELDS == {"sync_status", "sync_error", "position_s", "opened"}
+    assert _field_names(jobs.Job) == [
+        "id", "kind", "status", "progress", "message", "result", "error", "data",
+    ]  # fmt: skip

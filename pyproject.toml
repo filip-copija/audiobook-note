@@ -27,7 +27,7 @@ dependencies = [
 piper = ["piper-tts"]
 whisper = ["faster-whisper"]
 gpu = ["nvidia-cublas-cu12", "nvidia-cudnn-cu12==9.*"]
-gui = ["pywebview"]
+gui = ["pywebview>=6,<7"]
 dev = ["pytest", "ruff", "mypy", "numpy"]  # numpy: types for the Whisper audio path
 
 [project.scripts]
@@ -62,6 +62,13 @@ strict = true
 [[tool.mypy.overrides]]
 module = ["piper_tts", "piper_tts.*"]
 ignore_missing_imports = true
+
+# The window toolkit (pywebview from the [gui] extra, PyGObject from apt) is optional and
+# imported lazily; it is typed as Any so mypy gives the same result with or without it.
+[[tool.mypy.overrides]]
+module = ["webview", "webview.*", "gi", "gi.*"]
+ignore_missing_imports = true
+follow_imports = "skip"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

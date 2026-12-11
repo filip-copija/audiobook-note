@@ -1,11 +1,14 @@
 import json
 import shutil
 import subprocess
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from notecast import audio
+from notecast.jobs import JobCancelled
 
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 
@@ -216,3 +219,40 @@ def test_extract_audio(tmp_path: Path) -> None:
     assert audio.duration(out) == pytest.approx(1.0, abs=0.2)  # MP3 encoder padding
     with pytest.raises(audio.AudioError):
         audio.extract_audio(_video(tmp_path / "cisza.mp4", with_audio=False), tmp_path / "x.mp3")
+
+
+def _cancel_after(seconds: float) -> Callable[[], bool]:
+    deadline = time.monotonic() + seconds
+    return lambda: time.monotonic() >= deadline
+
+
+def test_cancel_stops_a_long_ffmpeg_run_and_removes_its_output(tmp_path: Path) -> None:
+    out = tmp_path / "long.mp3"
+    started = time.monotonic()
+    with pytest.raises(JobCancelled):
+        audio._ffmpeg(
+            "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", "600",
+            "-c:a", "libmp3lame", "-b:a", "64k", str(out),
+            cancelled=_cancel_after(0.3), partial=[out],
+        )  # fmt: skip
+    assert time.monotonic() - started < 1.3  # cancel requested at 0.3 s, honoured within 1 s
+    assert not out.exists()
+
+
+def test_cancel_during_encode_leaves_no_mp3_or_m4b(tmp_path: Path) -> None:
+    pcm = tmp_path / "all.pcm"
+    pcm.write_bytes(bytes(audio.samples_for(600) * audio.SAMPLE_WIDTH))  # 10 min of silence
+    mp3, m4b = tmp_path / "out.mp3", tmp_path / "out.m4b"
+    started = time.monotonic()
+    with pytest.raises(JobCancelled):
+        audio.encode(pcm, mp3, title="t", chapters=[], m4b_path=m4b, cancelled=_cancel_after(0.3))
+    assert time.monotonic() - started < 1.3
+    assert not mp3.exists() and not m4b.exists()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["all.pcm"]  # temp work folder gone too
+
+
+def test_without_cancel_callback_runs_to_the_end(tmp_path: Path) -> None:
+    out = tmp_path / "short.mp3"
+    audio._ffmpeg("-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", "1", str(out),
+                  cancelled=lambda: False)  # fmt: skip
+    assert out.stat().st_size > 0

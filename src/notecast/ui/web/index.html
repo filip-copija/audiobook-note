@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notecast</title>
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="i-transcribe" viewBox="0 0 24 24"><path d="M3 10v4M6 7v10M9 9.5v5"/><path d="M13 8h8M13 12h8M13 16h5"/></symbol>
+<symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 6h9M17 6h3M15 4v4M4 12h3M11 12h9M9 10v4M4 18h11M19 18h1M17 16v4"/></symbol>
+<symbol id="i-headphones" viewBox="0 0 24 24"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><path d="M4 14h3.5v6.5H4zM16.5 14H20v6.5h-3.5z"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></symbol>
+<symbol id="i-pause" viewBox="0 0 24 24"><path d="M8.5 5.5v13M15.5 5.5v13" stroke-width="3"/></symbol>
+<symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6.5h6l2 2h10V19H3z"/></symbol>
+<symbol id="i-paste" viewBox="0 0 24 24"><path d="M8 4H5v17h14V4h-3"/><path d="M8 3h8v3H8z"/><path d="M8.5 11h7M8.5 15h5"/></symbol>
+<symbol id="i-drop" viewBox="0 0 24 24"><path d="M12 3v11M7.5 9.5L12 14l4.5-4.5"/><path d="M4 15v5h16v-5"/></symbol>
+<symbol id="i-cloud-check" viewBox="0 0 24 24"><path d="M7 18.5a4 4 0 0 1-.7-7.9A6 6 0 0 1 17.8 9 4.75 4.75 0 0 1 17.5 18.5z"/><path d="M9.3 13.6l2 2 3.6-3.6"/></symbol>
+<symbol id="i-cloud-up" viewBox="0 0 24 24"><path d="M7 18.5a4 4 0 0 1-.7-7.9A6 6 0 0 1 17.8 9 4.75 4.75 0 0 1 17.5 18.5z"/><path d="M12 16.5v-5M9.8 13.6l2.2-2.2 2.2 2.2"/></symbol>
+<symbol id="i-cloud-alert" viewBox="0 0 24 24"><path d="M7 18.5a4 4 0 0 1-.7-7.9A6 6 0 0 1 17.8 9 4.75 4.75 0 0 1 17.5 18.5z"/><path d="M12 11v3"/><path d="M12 16.3v.2" stroke-width="2.25"/></symbol>
+<symbol id="i-cloud-off" viewBox="0 0 24 24"><path d="M9 6.6A6 6 0 0 1 17.8 9a4.75 4.75 0 0 1 1.9 8.4M15.5 18.5H7a4 4 0 0 1-.7-7.9"/><path d="M3 3l18 18"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6.5 7l1 13.5h9l1-13.5"/><path d="M10 11v6M14 11v6"/></symbol>
+<symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20l1-4.5L15.5 5l3.5 3.5L8.5 19z"/><path d="M13 7.5l3.5 3.5"/></symbol>
+<symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V3M7.5 7.5L12 3l4.5 4.5"/><path d="M5 12v9h14v-9"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+<symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12.3l2.8 2.8L16.3 9.6"/></symbol>
+<symbol id="i-warning" viewBox="0 0 24 24"><path d="M12 3.5L2.5 20h19z"/><path d="M12 10v4.5"/><path d="M12 17.3v.2" stroke-width="2.25"/></symbol>
+<symbol id="i-error" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/></symbol>
+<symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="M14.5 5.5L8 12l6.5 6.5"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><path d="M8 8h12v12H8z"/><path d="M16 8V4H4v12h4"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v5h-5"/></symbol>
+<symbol id="i-kind-tts" viewBox="0 0 24 24"><path d="M4 10v4M8 6.5v11M12 9v6M16 4.5v15M20 10v4"/></symbol>
+<symbol id="i-kind-stt" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M9 11.5h6M9 14.5h6M9 17.5h3.5"/></symbol>
+<symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+<symbol id="i-back10" viewBox="0 0 24 24"><path d="M4.6 13.5A7.6 7.6 0 1 0 6.8 6.4"/><path d="M6.9 2.8v3.8h3.8"/><path d="M9.6 10.3v5.6" stroke-width="1.5"/><ellipse cx="13.6" cy="13.1" rx="1.7" ry="2.8" stroke-width="1.5"/></symbol>
+<symbol id="i-fwd10" viewBox="0 0 24 24"><path d="M19.4 13.5A7.6 7.6 0 1 1 17.2 6.4"/><path d="M17.1 2.8v3.8h-3.8"/><path d="M9.6 10.3v5.6" stroke-width="1.5"/><ellipse cx="13.6" cy="13.1" rx="1.7" ry="2.8" stroke-width="1.5"/></symbol>
+<symbol id="i-text" viewBox="0 0 24 24"><path d="M5 6h14M5 10h14M5 14h14M5 18h8"/></symbol>
+<symbol id="i-more" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="18" cy="12" r="1.6" fill="currentColor"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+<symbol id="i-wave" viewBox="0 0 24 24"><path d="M3 12h1.5M7 8.5v7M10.5 5v14M14 8v8M17.5 10v4M20.5 12h.5"/></symbol>
+<symbol id="i-speed" viewBox="0 0 24 24"><path d="M4.5 17a8.5 8.5 0 1 1 15 0"/><path d="M12 13.5l4-4.5"/><circle cx="12" cy="14" r="1.2" fill="currentColor"/></symbol>
+</svg>
+
+<!-- The window: 780×560, frameless and transparent where the desktop allows it; only the radio is painted. -->
+<div class="app" id="app">
+<div class="radio">
+  <div class="cabinet pywebview-drag-region">
+
+    <div class="rail pywebview-drag-region">
+      <span class="wordmark pywebview-drag-region">Notecast</span>
+      <div class="winbtns">
+        <button type="button" class="winbtn" data-action="mini" data-i18n-aria="win.mini" data-i18n-title="win.mini" hidden><svg class="ic" aria-hidden="true"><use href="#i-minus"/></svg></button>
+        <button type="button" class="winbtn" data-action="close" data-i18n-aria="win.close" data-i18n-title="win.close"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button>
+      </div>
+    </div>
+
+    <div class="glass">
+    <div class="glass__inner" id="glass">
+
+      <!-- ============================================================ Recordings list -->
+      <section class="screen" id="scr-list" data-screen="list" aria-labelledby="list-title">
+        <header class="screen__head">
+          <div class="screen__text">
+            <h1 class="screen__title" id="list-title" data-i18n="list.title"></h1>
+            <p class="screen__sub" id="list-sub"></p>
+          </div>
+          <div class="screen__actions">
+            <label class="search" data-when-list="items noresults">
+              <svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>
+              <span class="sr-only" data-i18n="list.search"></span>
+              <input class="field" type="search" id="list-search" data-i18n-ph="list.search">
+            </label>
+            <button type="button" class="btn btn--primary" data-action="add" data-when-list="items noresults dragover">
+              <svg class="ic" aria-hidden="true"><use href="#i-file"/></svg><span data-i18n="list.add"></span>
+            </button>
+            <span class="lamp" id="lamp"></span>
+          </div>
+        </header>
+        <div class="screen__body">
+          <div class="drop" data-when-list="empty">
+            <svg class="ic" aria-hidden="true"><use href="#i-drop"/></svg>
+            <h2 data-i18n="list.empty.title"></h2>
+            <p data-i18n="list.empty.text"></p>
+            <div class="drop__actions">
+              <button type="button" class="btn btn--primary" data-action="add"><svg class="ic" aria-hidden="true"><use href="#i-folder"/></svg><span data-i18n="list.choose"></span></button>
+              <button type="button" class="btn" data-action="paste"><svg class="ic" aria-hidden="true"><use href="#i-paste"/></svg><span data-i18n="list.paste"></span></button>
+            </div>
+          </div>
+          <form class="paste" data-when-list="paste" id="paste-form">
+            <label for="paste-text" class="screen__sub" data-i18n="list.pasteLabel"></label>
+            <textarea id="paste-text" spellcheck="false"></textarea>
+            <div class="paste__actions">
+              <button type="button" class="btn btn--ghost" data-action="paste-cancel" data-i18n="common.cancel"></button>
+              <button type="submit" class="btn btn--primary" data-i18n="list.pasteGo"></button>
+            </div>
+          </form>
+          <ul class="recs" id="recs" data-when-list="items dragover" data-i18n-aria="list.title"></ul>
+          <p class="screen__sub" data-when-list="noresults" id="list-noresults"></p>
+        </div>
+        <div class="dropzone-hint" data-when-list="dragover" aria-hidden="true">
+          <svg class="ic"><use href="#i-drop"/></svg><span data-i18n="list.dropHere"></span>
+        </div>
+      </section>
+
+      <!-- ============================================================ Player -->
+      <section class="screen" id="scr-player" data-screen="player" aria-labelledby="pl-title" hidden>
+        <header class="screen__head">
+          <button type="button" class="btn btn--ghost btn--small" data-action="back"><svg class="ic" aria-hidden="true"><use href="#i-chevron-left"/></svg><span data-i18n="list.title"></span></button>
+          <div class="screen__text"></div>
+          <div class="screen__actions">
+            <button type="button" class="btn btn--small" id="pl-text-btn" data-action="toggle-text" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-text"/></svg><span data-i18n="pl.text"></span></button>
+            <button type="button" class="btn btn--small" id="pl-verify-btn" data-action="verify" hidden><svg class="ic" aria-hidden="true"><use href="#i-check-circle"/></svg><span data-i18n="pl.verify"></span></button>
+            <div class="menu-wrap" hidden>
+              <button type="button" class="btn btn--small btn--icon" id="pl-more" data-action="more" aria-haspopup="menu" aria-expanded="false" data-i18n-aria="pl.more"><svg class="ic" aria-hidden="true"><use href="#i-more"/></svg></button>
+              <ul class="menu" id="pl-menu" role="menu" hidden>
+                <li role="none"><button type="button" role="menuitem" data-action="rename"><svg class="ic" aria-hidden="true"><use href="#i-edit"/></svg><span data-i18n="pl.rename"></span></button></li>
+                <li role="none"><button type="button" role="menuitem" data-action="show-folder"><svg class="ic" aria-hidden="true"><use href="#i-folder"/></svg><span data-i18n="pl.showFolder"></span></button></li>
+                <li role="none"><button type="button" role="menuitem" data-action="export"><svg class="ic" aria-hidden="true"><use href="#i-export"/></svg><span data-i18n="pl.export"></span></button></li>
+                <li role="none"><button type="button" role="menuitem" data-action="upload"><svg class="ic" aria-hidden="true"><use href="#i-cloud-up"/></svg><span data-i18n="pl.upload"></span></button></li>
+                <li role="none"><hr></li>
+                <li role="none"><button type="button" role="menuitem" class="is-danger" data-action="delete"><svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg><span data-i18n="pl.delete"></span></button></li>
+              </ul>
+            </div>
+          </div>
+        </header>
+        <audio id="audio" crossorigin="anonymous" preload="metadata"></audio>
+        <div class="player" id="player">
+          <div class="deck">
+            <div>
+              <h1 class="deck__title" id="pl-title"></h1>
+              <form class="rename" id="pl-rename" hidden>
+                <label class="sr-only" for="pl-rename-input" data-i18n="pl.rename"></label>
+                <input class="field" id="pl-rename-input">
+                <button type="submit" class="btn btn--primary btn--small" data-i18n="common.save"></button>
+                <button type="button" class="btn btn--ghost btn--small" data-action="rename-cancel" data-i18n="common.cancel"></button>
+              </form>
+              <div class="deck__meta" id="pl-meta"></div>
+            </div>
+            <div class="wave" id="wave">
+              <canvas id="wave-canvas" aria-hidden="true"></canvas>
+              <input type="range" id="seek" min="0" max="100" step="1" value="0" data-i18n-aria="pl.position">
+            </div>
+            <div class="times"><span id="pl-pos"></span><span id="pl-chapter"></span><span id="pl-dur"></span></div>
+            <div class="transport">
+              <button type="button" class="transport__skip" data-action="back10" data-i18n-aria="pl.back10" data-i18n-title="pl.back10"><svg class="ic" aria-hidden="true"><use href="#i-back10"/></svg></button>
+              <button type="button" class="transport__play" id="pl-play" data-action="play" data-i18n-aria="pl.play"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg></button>
+              <button type="button" class="transport__skip" data-action="fwd10" data-i18n-aria="pl.fwd10" data-i18n-title="pl.fwd10"><svg class="ic" aria-hidden="true"><use href="#i-fwd10"/></svg></button>
+            </div>
+          </div>
+          <aside class="reader" id="reader" data-i18n-aria="pl.text" hidden>
+            <div class="reader__head">
+              <span data-i18n="pl.textFollows"></span>
+              <div class="zoom" data-zoom="reader-body">
+                <button type="button" class="btn btn--ghost btn--small btn--icon" data-action="zoom-out" data-i18n-aria="common.zoomOut"><svg class="ic" aria-hidden="true"><use href="#i-minus"/></svg></button>
+                <output>100 %</output>
+                <button type="button" class="btn btn--ghost btn--small btn--icon" data-action="zoom-in" data-i18n-aria="common.zoomIn"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg></button>
+              </div>
+            </div>
+            <div class="reader__body" id="reader-body" tabindex="0"></div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ============================================================ Script problems -->
+      <section class="screen" id="scr-problems" data-screen="problems" aria-labelledby="pb-title" hidden>
+        <header class="screen__head">
+          <button type="button" class="btn btn--ghost btn--small" data-action="back"><svg class="ic" aria-hidden="true"><use href="#i-chevron-left"/></svg><span data-i18n="list.title"></span></button>
+          <div class="screen__text">
+            <h1 class="screen__title" id="pb-title"></h1>
+            <p class="screen__sub" id="pb-sub"></p>
+          </div>
+        </header>
+        <div class="screen__body">
+          <div class="source__head">
+            <span data-i18n="pb.source"></span>
+            <button type="button" class="btn btn--ghost btn--small" id="pb-full" data-action="source-full" aria-pressed="false" data-i18n="pb.full"></button>
+            <div class="zoom" data-zoom="source">
+              <button type="button" class="btn btn--ghost btn--small btn--icon" data-action="zoom-out" data-i18n-aria="common.zoomOut"><svg class="ic" aria-hidden="true"><use href="#i-minus"/></svg></button>
+              <output>100 %</output>
+              <button type="button" class="btn btn--ghost btn--small btn--icon" data-action="zoom-in" data-i18n-aria="common.zoomIn"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg></button>
+            </div>
+          </div>
+          <div class="source" id="source" tabindex="0"><ol id="source-lines"></ol></div>
+        </div>
+        <footer class="screen__foot">
+          <span class="grow" data-i18n="pb.hint"></span>
+          <button type="button" class="btn" data-action="open-editor"><svg class="ic" aria-hidden="true"><use href="#i-edit"/></svg><span data-i18n="pb.openEditor"></span></button>
+          <button type="button" class="btn btn--primary" data-action="reload"><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg><span data-i18n="pb.reload"></span></button>
+        </footer>
+      </section>
+
+      <!-- ============================================================ Verify recording -->
+      <section class="screen" id="scr-verify" data-screen="verify" aria-labelledby="vf-title" hidden>
+        <header class="screen__head">
+          <button type="button" class="btn btn--ghost btn--small" data-action="back-player"><svg class="ic" aria-hidden="true"><use href="#i-chevron-left"/></svg><span data-i18n="vf.backPlayer"></span></button>
+          <div class="screen__text">
+            <h1 class="screen__title" id="vf-title" data-i18n="vf.title"></h1>
+            <p class="screen__sub" id="vf-sub"></p>
+          </div>
+        </header>
+        <div class="screen__body">
+          <div class="working" data-when-vf="running fixing">
+            <p id="vf-working"></p>
+            <div class="bar"><i id="vf-bar" style="width:0%"></i></div>
+            <p class="screen__sub" id="vf-working-sub"></p>
+          </div>
+          <div data-when-vf="result">
+            <div class="score">
+              <span class="score__num" id="vf-score"></span>
+              <p class="score__text"><strong id="vf-summary"></strong><br><span data-i18n="vf.how"></span></p>
+            </div>
+            <ul class="diffs" id="vf-diffs"></ul>
+            <button type="button" class="notation-toggle" id="vf-notation-toggle" data-action="toggle-notation" aria-expanded="false"></button>
+            <ul class="diffs" id="vf-notation" hidden></ul>
+          </div>
+          <div class="fixed-card" data-when-vf="fixed">
+            <svg class="ic" aria-hidden="true"><use href="#i-check-circle"/></svg>
+            <h2 data-i18n="vf.fixedTitle"></h2>
+            <p id="vf-fixed-text"></p>
+            <div class="fixed-card__actions">
+              <button type="button" class="btn" data-action="play-new"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg><span data-i18n="vf.playNew"></span></button>
+              <button type="button" class="btn btn--primary" data-action="replace"><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg><span data-i18n="vf.replace"></span></button>
+              <button type="button" class="btn btn--ghost" data-action="keep-old" data-i18n="vf.keepOld"></button>
+            </div>
+          </div>
+        </div>
+        <footer class="screen__foot" data-when-vf="result">
+          <span class="grow" data-i18n="vf.footHint"></span>
+          <button type="button" class="btn btn--primary" id="vf-fix" data-action="fix"></button>
+        </footer>
+        <footer class="screen__foot" data-when-vf="running fixing">
+          <button type="button" class="btn" data-action="vf-cancel" data-i18n="common.cancel"></button>
+        </footer>
+      </section>
+
+      <!-- ============================================================ Transcribe -->
+      <section class="screen" id="scr-transcribe" data-screen="transcribe" aria-labelledby="tr-title" hidden>
+        <header class="screen__head">
+          <div class="screen__text">
+            <h1 class="screen__title" id="tr-title" data-i18n="tr.title"></h1>
+            <p class="screen__sub soon" data-i18n="soon"></p>
+          </div>
+          <div class="screen__actions" data-when-tr="result">
+            <div class="zoom" data-zoom="tr-segments">
+              <button type="button" class="btn btn--ghost btn--small btn--icon" data-action="zoom-out" data-i18n-aria="common.zoomOut"><svg class="ic" aria-hidden="true"><use href="#i-minus"/></svg></button>
+              <output>100 %</output>
+              <button type="button" class="btn btn--ghost btn--small btn--icon" data-action="zoom-in" data-i18n-aria="common.zoomIn"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg></button>
+            </div>
+            <button type="button" class="btn btn--small" data-action="tr-new"><svg class="ic" aria-hidden="true"><use href="#i-file"/></svg><span data-i18n="tr.new"></span></button>
+          </div>
+        </header>
+        <div class="screen__body">
+          <div class="drop" data-when-tr="empty">
+            <svg class="ic" aria-hidden="true"><use href="#i-kind-stt"/></svg>
+            <h2 data-i18n="tr.empty.title"></h2>
+            <p data-i18n="tr.empty.text"></p>
+            <div class="drop__actions">
+              <button type="button" class="btn btn--primary" data-action="tr-choose"><svg class="ic" aria-hidden="true"><use href="#i-folder"/></svg><span data-i18n="list.choose"></span></button>
+            </div>
+          </div>
+          <div class="tr-file" data-when-tr="ready running">
+            <svg class="ic" aria-hidden="true"><use href="#i-kind-stt"/></svg>
+            <div><div class="tr-file__name" id="tr-name"></div><div class="tr-file__meta" id="tr-meta"></div></div>
+            <button type="button" class="btn btn--ghost btn--small" data-action="tr-choose" data-when-tr="ready" data-i18n="tr.change"></button>
+          </div>
+          <div data-when-tr="ready">
+            <div class="tr-opts">
+              <label><span data-i18n="tr.model"></span><select class="field" id="tr-model"></select></label>
+              <div class="tr-opts__dev">
+                <span class="screen__sub" id="tr-device-label" data-i18n="tr.device"></span>
+                <div class="seg" role="group" aria-labelledby="tr-device-label" id="tr-device">
+                  <button type="button" data-val="gpu" aria-pressed="true">GPU</button>
+                  <button type="button" data-val="cpu" aria-pressed="false">CPU</button>
+                </div>
+              </div>
+              <label><span data-i18n="tr.lang"></span>
+                <select class="field" id="tr-lang">
+                  <option value="pl" selected data-i18n="lang.pl"></option>
+                  <option value="en" data-i18n="lang.en"></option>
+                  <option value="auto" data-i18n="lang.auto"></option>
+                </select>
+              </label>
+            </div>
+            <p class="local-note"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg><span data-i18n="tr.local"></span></p>
+          </div>
+          <div data-when-tr="running" style="margin: 14px 0 6px">
+            <div class="bar"><i id="tr-bar" style="width:0%"></i></div>
+          </div>
+          <ul class="segments" id="tr-segments" data-when-tr="running result" tabindex="0"></ul>
+        </div>
+        <footer class="screen__foot" data-when-tr="ready">
+          <button type="button" class="btn btn--primary" data-action="tr-start"><svg class="ic" aria-hidden="true"><use href="#i-wave"/></svg><span data-i18n="tr.start"></span></button>
+        </footer>
+        <footer class="screen__foot" data-when-tr="running">
+          <span class="grow" id="tr-status"></span>
+          <button type="button" class="btn" data-action="tr-cancel" data-i18n="common.cancel"></button>
+        </footer>
+        <footer class="screen__foot" data-when-tr="result">
+          <span class="grow" data-i18n="tr.saved"></span>
+          <span class="screen__sub" data-i18n="tr.export"></span>
+          <button type="button" class="btn btn--small" data-action="tr-export" data-fmt="txt">TXT</button>
+          <button type="button" class="btn btn--small" data-action="tr-export" data-fmt="srt">SRT</button>
+          <button type="button" class="btn btn--small" data-action="tr-export" data-fmt="md">MD</button>
+          <button type="button" class="btn btn--small" data-action="tr-copy"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span data-i18n="common.copy"></span></button>
+        </footer>
+      </section>
+
+      <!-- ============================================================ Settings -->
+      <section class="screen" id="scr-settings" data-screen="settings" aria-labelledby="set-title" hidden>
+        <header class="screen__head">
+          <div class="screen__text"><h1 class="screen__title" id="set-title" data-i18n="set.title"></h1><p class="screen__sub soon" data-i18n="soon"></p></div>
+        </header>
+        <div class="tabs" role="tablist" data-i18n-aria="set.title">
+          <button type="button" class="tab" role="tab" id="tab-general" aria-controls="panel-general" data-tab="general" data-i18n="set.tab.general"></button>
+          <button type="button" class="tab" role="tab" id="tab-tts" aria-controls="panel-tts" data-tab="tts" data-i18n="set.tab.tts"></button>
+          <button type="button" class="tab" role="tab" id="tab-stt" aria-controls="panel-stt" data-tab="stt" data-i18n="set.tab.stt"></button>
+          <button type="button" class="tab" role="tab" id="tab-cloud" aria-controls="panel-cloud" data-tab="cloud" data-i18n="set.tab.cloud"></button>
+          <button type="button" class="tab" role="tab" id="tab-doctor" aria-controls="panel-doctor" data-tab="doctor" data-i18n="set.tab.doctor"></button>
+        </div>
+        <div class="screen__body">
+
+          <div class="form" role="tabpanel" id="panel-general" aria-labelledby="tab-general">
+            <div class="row"><span class="row__label" data-i18n="set.gen.folder"></span>
+              <div class="row__control"><span class="path" id="set-folder"></span><button type="button" class="btn btn--small" data-action="pick-folder" data-i18n="common.change"></button>
+                <p class="row__hint" data-i18n="set.gen.folderHint"></p></div></div>
+            <div class="row"><span class="row__label" id="lbl-close" data-i18n="set.gen.close"></span>
+              <div class="row__control" role="radiogroup" aria-labelledby="lbl-close">
+                <label class="check"><input type="radio" name="close" checked><span data-i18n="set.gen.closeTray"></span></label>
+                <label class="check"><input type="radio" name="close"><span data-i18n="set.gen.closeQuit"></span></label></div></div>
+            <div class="row"><span class="row__label" data-i18n="set.gen.mini"></span>
+              <div class="row__control"><label class="check"><input type="checkbox" checked><span data-i18n="set.gen.miniTop"></span></label></div></div>
+            <div class="row"><span class="row__label" data-i18n="set.gen.start"></span>
+              <div class="row__control"><label class="check"><input type="checkbox"><span data-i18n="set.gen.autostart"></span></label></div></div>
+          </div>
+
+          <div class="form" role="tabpanel" id="panel-tts" aria-labelledby="tab-tts">
+            <div class="row"><span class="row__label" id="lbl-engine" data-i18n="set.tts.engine"></span>
+              <div class="row__control">
+                <div class="seg" role="group" aria-labelledby="lbl-engine" id="set-engine">
+                  <button type="button" data-val="auto" aria-pressed="true" data-i18n="set.tts.auto"></button>
+                  <button type="button" data-val="edge" aria-pressed="false">Edge</button>
+                  <button type="button" data-val="piper" aria-pressed="false">Piper</button>
+                </div>
+                <p class="row__hint" data-i18n="set.tts.engineHint"></p></div></div>
+            <div class="row"><label for="set-voice-f" data-i18n="set.tts.female"></label>
+              <div class="row__control"><select class="field" id="set-voice-f"></select><button type="button" class="btn btn--small" data-action="sample" data-voice="f"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg><span data-i18n="set.tts.sample"></span></button></div></div>
+            <div class="row"><label for="set-voice-m" data-i18n="set.tts.male"></label>
+              <div class="row__control"><select class="field" id="set-voice-m"></select><button type="button" class="btn btn--small" data-action="sample" data-voice="m"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg><span data-i18n="set.tts.sample"></span></button></div></div>
+            <div class="row"><label for="set-rate" data-i18n="set.tts.rate"></label>
+              <div class="row__control"><input type="range" id="set-rate" min="-30" max="30" step="5" value="0" data-out="rate"><output class="row__value" for="set-rate" id="set-rate-out"></output></div></div>
+            <div class="row"><label for="set-pause-p" data-i18n="set.tts.pausePara"></label>
+              <div class="row__control"><input type="range" id="set-pause-p" min="0" max="2" step="0.1" value="0.6" data-out="sec"><output class="row__value" for="set-pause-p"></output></div></div>
+            <div class="row"><label for="set-pause-c" data-i18n="set.tts.pauseChap"></label>
+              <div class="row__control"><input type="range" id="set-pause-c" min="0" max="5" step="0.5" value="1.5" data-out="sec"><output class="row__value" for="set-pause-c"></output></div></div>
+            <div class="row"><span class="row__label" data-i18n="set.tts.m4b"></span>
+              <div class="row__control"><label class="check"><input type="checkbox"><span data-i18n="set.tts.m4bLabel"></span></label></div></div>
+          </div>
+
+          <div class="form" role="tabpanel" id="panel-stt" aria-labelledby="tab-stt">
+            <div class="row"><label for="set-model" data-i18n="tr.model"></label>
+              <div class="row__control"><select class="field" id="set-model"></select>
+                <p class="row__hint" data-i18n="set.stt.modelHint"></p></div></div>
+            <div class="row"><span class="row__label" id="lbl-dev" data-i18n="tr.device"></span>
+              <div class="row__control">
+                <div class="seg" role="group" aria-labelledby="lbl-dev"><button type="button" aria-pressed="true">GPU</button><button type="button" aria-pressed="false">CPU</button></div>
+                <span class="screen__sub" data-i18n="set.stt.cuda"></span></div></div>
+            <div class="row"><label for="set-lang" data-i18n="tr.lang"></label>
+              <div class="row__control"><select class="field" id="set-lang"><option value="pl" selected data-i18n="lang.pl"></option><option value="en" data-i18n="lang.en"></option><option value="auto" data-i18n="lang.auto"></option></select></div></div>
+            <p class="local-note" style="margin-top:8px"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg><span data-i18n="tr.local"></span></p>
+          </div>
+
+          <div class="form" role="tabpanel" id="panel-cloud" aria-labelledby="tab-cloud">
+            <div class="row"><label for="set-remote" data-i18n="set.cloud.remote"></label>
+              <div class="row__control">
+                <select class="field" id="set-remote"><option value="" data-i18n="set.cloud.none"></option></select>
+                <input class="field" id="set-remote-path" value="Notecast" data-i18n-aria="set.cloud.path" style="width:140px">
+                <p class="row__hint" data-i18n="set.cloud.remoteHint"></p></div></div>
+            <div class="row"><span class="row__label" data-i18n="set.cloud.auto"></span>
+              <div class="row__control"><label class="check"><input type="checkbox" checked><span data-i18n="set.cloud.autoLabel"></span></label></div></div>
+            <div class="row"><span class="row__label" data-i18n="set.cloud.status"></span>
+              <div class="row__control"><span id="set-cloud-status"></span><button type="button" class="btn btn--small" data-action="sync-now"><svg class="ic" aria-hidden="true"><use href="#i-cloud-up"/></svg><span data-i18n="set.cloud.now"></span></button></div></div>
+          </div>
+
+          <div role="tabpanel" id="panel-doctor" aria-labelledby="tab-doctor">
+            <ul class="checks" id="doctor"></ul>
+            <pre class="raw" id="doctor-raw" hidden></pre>
+          </div>
+        </div>
+        <footer class="screen__foot" data-when-tab="doctor">
+          <button type="button" class="btn btn--ghost btn--small" data-action="doctor-raw" aria-expanded="false" data-i18n="set.doc.raw"></button>
+          <span class="grow"></span>
+          <button type="button" class="btn btn--small" data-action="doctor-copy"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span data-i18n="set.doc.copy"></span></button>
+          <button type="button" class="btn btn--small" data-action="doctor-run"><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg><span data-i18n="set.doc.run"></span></button>
+        </footer>
+      </section>
+
+      <div class="confirm" id="confirm" hidden>
+        <div class="confirm__box" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+          <h2 id="confirm-title"></h2>
+          <p id="confirm-text"></p>
+          <div class="confirm__actions">
+            <button type="button" class="btn btn--ghost" data-action="confirm-no" data-i18n="common.cancel"></button>
+            <button type="button" class="btn btn--danger" data-action="confirm-yes" id="confirm-yes"></button>
+          </div>
+        </div>
+      </div>
+      <div class="toast" id="toast" role="status" hidden></div>
+
+    </div>
+    </div>
+
+    <div class="band pywebview-drag-region">
+      <div class="knob-cell pywebview-drag-region">
+        <span class="knob-wrap"><button type="button" class="knob" id="knob-play" data-action="play" data-i18n-aria="pl.play"><span class="knob__face"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg></span></button></span>
+        <span class="knob-label pywebview-drag-region" id="knob-play-label" data-i18n="knob.play"></span>
+      </div>
+      <nav class="keys pywebview-drag-region" data-i18n-aria="nav.label">
+        <button type="button" class="key" data-nav="list"><svg class="ic" aria-hidden="true"><use href="#i-headphones"/></svg><span data-i18n="nav.list"></span><span class="key__badge" id="key-badge" hidden></span></button>
+        <button type="button" class="key" data-nav="transcribe"><svg class="ic" aria-hidden="true"><use href="#i-transcribe"/></svg><span data-i18n="nav.transcribe"></span></button>
+        <button type="button" class="key" data-nav="settings"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg><span data-i18n="nav.settings"></span></button>
+      </nav>
+      <div class="knob-cell pywebview-drag-region">
+        <span class="knob-wrap"><button type="button" class="knob" id="knob-speed" data-action="speed" data-turn="0" data-i18n-aria="knob.speedAria"><span class="knob__face"><svg class="ic" aria-hidden="true"><use href="#i-speed"/></svg></span></button></span>
+        <span class="knob-label pywebview-drag-region"><span data-i18n="knob.speed"></span> <output id="knob-speed-out">1×</output></span>
+      </div>
+    </div>
+
+  </div>
+  <span class="leg leg--l pywebview-drag-region" aria-hidden="true"></span>
+  <span class="leg leg--r pywebview-drag-region" aria-hidden="true"></span>
+</div>
+</div><!-- /.app -->
+
+
+<script src="js/i18n.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

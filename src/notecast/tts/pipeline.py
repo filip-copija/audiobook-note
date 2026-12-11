@@ -169,6 +169,11 @@ def render(
                     ctx.report(
                         _SYNTH_SHARE * done / max(len(utterances), 1),
                         f"line {item.line_no} ({done + 1}/{len(utterances)})",
+                        data={
+                            "line": done + 1,
+                            "lines": len(utterances),
+                            "cached": lines.counts.cached,
+                        },
                     )
                     chunks = lines.pcm(item, voices[item.speaker], item.line_no in forced)
                     if isinstance(previous, Utterance):
@@ -187,25 +192,33 @@ def render(
             duration_s = writer.position_s
 
         ctx.check()
-        ctx.report(_SYNTH_SHARE, "encoding")
+        counts = lines.counts
+        ctx.report(
+            _SYNTH_SHARE,
+            "encoding",
+            data={"line": done, "lines": len(utterances), "cached": counts.cached,
+                  "phase": "encoding"},
+        )  # fmt: skip
         tmp_mp3, tmp_m4b, tmp_peaks = work / "out.mp3", work / "out.m4b", work / "peaks.json"
+        # A cancel stops the running ffmpeg step too, not only the gaps between steps.
+        cancelled = lambda: ctx.cancelled  # noqa: E731
         audio.encode(
             writer.path,
             tmp_mp3,
             title=script.title,
             chapters=chapters,
             m4b_path=tmp_m4b if m4b_path else None,
+            cancelled=cancelled,
         )
         ctx.check()
-        ctx.report(0.97, "waveform")
-        audio.write_peaks(tmp_mp3, tmp_peaks)
+        ctx.report(0.97, "waveform", data={"phase": "waveform"})
+        audio.write_peaks(tmp_mp3, tmp_peaks, cancelled=cancelled)
         ctx.check()
         os.replace(tmp_peaks, peaks_path)
         if m4b_path:
             os.replace(tmp_m4b, m4b_path)
         os.replace(tmp_mp3, out_path)
 
-    counts = lines.counts
     logger.info(
         "render %s: engine=%s cached=%d synthesized=%d duration=%.1fs",
         out_path.name,
