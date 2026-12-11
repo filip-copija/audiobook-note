@@ -12,7 +12,7 @@ import sys
 import tempfile
 from typing import TextIO
 
-from notecast import config
+from notecast import config, sync
 from notecast.config import ConfigError, Settings
 from notecast.library import Library
 from notecast.paths import AppPaths
@@ -139,6 +139,32 @@ def check_library(settings: Settings, paths: AppPaths) -> Check:
     return Check("library", True, f"{count} entries, integrity ok ({library.root})")
 
 
+def check_rclone(settings: Settings) -> Check:
+    """Reports the rclone version and the upload settings (optional: only cloud upload needs it).
+
+    The remotes themselves are not listed: that reads the user's rclone config,
+    which ``notecast sync remotes`` does on request.
+    """
+    remote = settings.sync.remote.strip()
+    if remote:
+        mode = "automatic" if settings.sync.auto else "manual"
+        target = f"remote {remote.removesuffix(':')}:{settings.sync.path}, {mode} upload"
+    else:
+        target = "no remote set (sync.remote)"
+    if sync.rclone_path() is None:
+        return Check(
+            "rclone",
+            False,
+            "not found; install it to upload to the cloud: https://rclone.org",
+            False,
+        )
+    try:
+        version = sync.version()
+    except sync.SyncError as exc:
+        return Check("rclone", False, str(exc), False)
+    return Check("rclone", True, f"{version}; {target}", False)
+
+
 def run_checks(paths: AppPaths) -> list[Check]:
     """Runs every health check in display order."""
     config_check, settings = check_config(paths)
@@ -151,6 +177,7 @@ def run_checks(paths: AppPaths) -> list[Check]:
         check_library(settings, paths),
         check_cuda(),
         check_whisper_model(settings, paths),
+        check_rclone(settings),
     ]
 
 
