@@ -81,9 +81,21 @@ class SyncSettings:
 
 @dataclasses.dataclass(frozen=True)
 class UISettings:
-    """User interface settings."""
+    """User interface settings.
+
+    Attributes:
+        language: UI language (only Polish exists so far).
+        close_to_tray: Closing the main window hides it to the tray (when a
+            tray is available) instead of quitting.
+        mini_on_top: Keep the mini radio above other windows (where the
+            window system allows it).
+        autostart: Start with the desktop session (an autostart entry exists).
+    """
 
     language: str = "auto"
+    close_to_tray: bool = True
+    mini_on_top: bool = True
+    autostart: bool = False
 
 
 @dataclasses.dataclass(frozen=True)

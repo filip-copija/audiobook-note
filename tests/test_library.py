@@ -498,3 +498,98 @@ def test_content_change_keeps_other_sync_states(tmp_path: Path, lib: Library) ->
         "error",
         "boom",
     )
+
+
+class _Ctx:
+    job_id = "move"
+
+    def __init__(self, cancel_after: int | None = None) -> None:
+        self.cancel_after = cancel_after
+        self.reports: list[float] = []
+
+    @property
+    def cancelled(self) -> bool:
+        return self.cancel_after is not None and len(self.reports) >= self.cancel_after
+
+    def check(self) -> None:
+        from notecast.jobs import JobCancelled
+
+        if self.cancelled:
+            raise JobCancelled
+
+    def report(self, progress: float, message: str | None = None) -> None:
+        self.reports.append(progress)
+
+
+def _three(lib: Library, tmp_path: Path) -> list[Entry]:
+    return [_add(lib, tmp_path, title, script_path=_file(tmp_path / f"{title}.txt", title))
+            for title in ("Pierwsza", "Druga", "Trzecia")]  # fmt: skip
+
+
+def test_move_root_moves_every_entry(tmp_path: Path, lib: Library) -> None:
+    entries = _three(lib, tmp_path)
+    old_root = lib.root
+    target = tmp_path / "nowe miejsce"
+    ctx = _Ctx()
+    assert lib.move_root(target, ctx) == 3  # type: ignore[arg-type]
+    assert lib.root == target.resolve() and ctx.reports[-1] == 1.0
+    assert not [p for p in old_root.iterdir() if not p.name.startswith(".")]
+    config.save(dataclasses.replace(Settings(), library=LibrarySettings(dir=str(target))))
+    reopened = Library.open()
+    for entry in entries:
+        moved = reopened.get(entry.id)
+        assert (
+            moved.dir == target.resolve() / entry.dir.name or moved.dir == target / entry.dir.name
+        )
+        assert moved.audio_path.read_text(encoding="utf-8") == "audio"
+        assert _meta(moved)["title"] == entry.title
+    assert lib.move_root(target) == 0  # same folder: nothing to do
+
+
+def test_move_root_refuses_a_clash_and_an_entry_folder(tmp_path: Path, lib: Library) -> None:
+    entries = _three(lib, tmp_path)
+    target = tmp_path / "zajete"
+    (target / entries[1].dir.name).mkdir(parents=True)
+    with pytest.raises(ValueError, match="already has a folder"):
+        lib.move_root(target)
+    with pytest.raises(ValueError, match="inside the entry folder"):
+        lib.move_root(entries[0].dir / "pod")
+    assert all(lib.get(e.id).dir.is_dir() for e in entries)
+    assert sorted(p.name for p in target.iterdir()) == [entries[1].dir.name]
+
+
+def test_move_root_cancel_moves_everything_back(tmp_path: Path, lib: Library) -> None:
+    entries = _three(lib, tmp_path)
+    old_root = lib.root
+    target = tmp_path / "nowe"
+    from notecast.jobs import JobCancelled
+
+    with pytest.raises(JobCancelled):
+        lib.move_root(target, _Ctx(cancel_after=2))  # type: ignore[arg-type]
+    assert lib.root == old_root
+    for entry in entries:
+        assert (old_root / entry.dir.name / "audio.mp3").is_file()
+        assert not (target / entry.dir.name).exists()
+
+
+def test_move_across_file_systems_copies_then_renames(
+    tmp_path: Path, lib: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import errno
+    import os
+
+    entries = _three(lib, tmp_path)
+    real_rename = os.rename
+
+    def rename(src: object, dst: object) -> None:
+        if not Path(str(src)).name.startswith(".moving-"):
+            raise OSError(errno.EXDEV, "cross-device link")
+        real_rename(src, dst)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(library.os, "rename", rename)
+    target = tmp_path / "inny dysk"
+    assert lib.move_root(target) == 3
+    for entry in entries:
+        assert (target / entry.dir.name / "audio.mp3").read_text(encoding="utf-8") == "audio"
+        assert not entry.dir.exists()
+    assert not list(target.glob(".moving-*"))

@@ -130,9 +130,15 @@ def test_facade_module_needs_no_window_toolkit() -> None:
 def test_public_surface_is_only_the_js_api(api: Api) -> None:
     public = sorted(name for name in dir(api) if not name.startswith("_"))
     assert public == [
-        "app_state", "cancel_job", "dismiss_item", "generate", "get_entry", "get_job", "lamp",
-        "list_items", "load_script", "load_text", "mark_opened", "open_in_editor",
-        "open_script_dialog", "reload_script", "set_position",
+        "accept_candidate", "app_state", "cache_info", "cancel_job", "choose_library_dir",
+        "clear_cache", "delete_entry", "discard_candidate", "dismiss_item", "doctor",
+        "doctor_action", "export_entry", "export_transcript", "generate", "get_entry", "get_job",
+        "get_settings", "get_verify", "lamp", "list_items", "load_media", "load_script",
+        "load_text", "mark_opened", "move_library", "now_playing", "open_in_editor", "open_log",
+        "open_script_dialog", "player_command", "player_state", "regenerate_lines",
+        "reload_script", "remotes", "rename_entry", "save_settings", "set_autostart",
+        "set_position", "show_in_folder", "show_mini", "transcribe", "transcribe_dialog",
+        "upload_entry", "verify_entry", "voice_sample", "voices", "whisper_models",
     ]  # fmt: skip
 
 
