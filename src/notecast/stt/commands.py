@@ -11,7 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TextIO
 
-from notecast import audio, config
+from notecast import audio, config, sync
 from notecast.audio import AudioError
 from notecast.jobs import FINISHED, JobCancelled, JobContext, JobManager, JobStatus
 from notecast.library import Library
@@ -101,10 +101,26 @@ def run_transcribe(args: argparse.Namespace) -> int:
             source_path=source.resolve(),
             transcript_files=written,
         )
-    for path in written:
-        print(path)
-    print(f"library entry: {entry.id} ({transcript.model}, {len(transcript.segments)} segments)")
+        for path in written:
+            print(path)
+        print(
+            f"library entry: {entry.id} ({transcript.model}, {len(transcript.segments)} segments)"
+        )
+        report_upload(sync.auto_upload(library, entry.id, settings.sync))
     return 0
+
+
+def report_upload(result: sync.SyncResult | None) -> None:
+    """Prints the outcome of an automatic upload; a failure is shown but is not an error exit."""
+    if result is None:
+        return
+    if result.ok:
+        print(f"uploaded to {result.target} ({result.transferred} files copied)")
+    else:
+        print(
+            f"upload failed: {result.error} (retry with: notecast sync {result.entry_id})",
+            file=sys.stderr,
+        )
 
 
 def run_verify(args: argparse.Namespace) -> int:
