@@ -346,6 +346,76 @@ def test_regenerate_cancel_keeps_the_entry(script: Path, tts: ToneEngine, stt: S
     assert _work_dirs() == []
 
 
+def _entry_files(entry: Entry) -> dict[str, bytes]:
+    return {p.name: p.read_bytes() for p in sorted(entry.dir.iterdir())}
+
+
+def test_candidate_render_then_accept(
+    script: Path, tts: ToneEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entry = _read(script, tts).entry
+    old_audio = entry.audio_path.read_bytes()
+    tts.sent.clear()
+    stt = ScriptEcho(script, {"linia.": "lina"})
+    with Library.open() as lib:
+        candidate = flows.render_candidate(
+            lib, entry.id, [6], Settings(), _ctx(), stt=stt, tts_engine=tts
+        )
+        assert lib.get(entry.id) == entry  # nothing changes before accept
+        assert candidate.dir.parent == AppPaths.from_env().cache_dir / flows.CANDIDATES_DIR
+        assert candidate.render.mp3_path.parent == candidate.dir
+        assert (candidate.entry_id, candidate.lines) == (entry.id, (6,))
+        assert [(d.op, d.line_no) for d in candidate.report.diffs] == [("changed", 6)]
+        assert [text for text, _, _ in tts.sent] == ["Druga linia."]
+        uploads: list[str] = []
+        monkeypatch.setattr(sync, "auto_upload", lambda lib, eid, s: uploads.append(eid))
+        outcome = flows.accept_candidate(lib, candidate, Settings())
+    updated = outcome.entry
+    assert outcome.replaced and updated.audio_path.read_bytes() != old_audio
+    assert updated.verify_match_pct == candidate.report.match_pct
+    stored = json.loads((updated.dir / "verify.json").read_text(encoding="utf-8"))
+    assert stored["diffs"][0]["line_no"] == 6
+    assert uploads == [entry.id]
+    assert not candidate.dir.exists()
+
+
+def test_candidate_discard_leaves_the_entry_byte_identical(
+    script: Path, tts: ToneEngine, stt: ScriptEcho
+) -> None:
+    entry = _read(script, tts).entry
+    before = _entry_files(entry)
+    with Library.open() as lib:
+        candidate = flows.render_candidate(
+            lib, entry.id, [4, 7], Settings(), _ctx(), stt=stt, tts_engine=tts
+        )
+        flows.discard_candidate(candidate)
+        assert lib.get(entry.id) == entry
+    assert not candidate.dir.exists()
+    assert _entry_files(entry) == before
+
+
+def test_candidate_cancel_leaves_no_folder(script: Path, tts: ToneEngine, stt: ScriptEcho):
+    entry = _read(script, tts).entry
+    with Library.open() as lib, pytest.raises(JobCancelled):
+        flows.render_candidate(lib, entry.id, [4], Settings(), _ctx(2), stt=stt, tts_engine=tts)
+    root = AppPaths.from_env().cache_dir / flows.CANDIDATES_DIR
+    assert list(root.iterdir()) == []
+
+
+def test_accept_after_the_entry_was_removed_cleans_up(
+    script: Path, tts: ToneEngine, stt: ScriptEcho
+) -> None:
+    entry = _read(script, tts).entry
+    with Library.open() as lib:
+        candidate = flows.render_candidate(
+            lib, entry.id, [4], Settings(), _ctx(), stt=stt, tts_engine=tts
+        )
+        lib.remove(entry.id)
+        with pytest.raises(library.EntryNotFound):
+            flows.accept_candidate(lib, candidate, Settings())
+    assert not candidate.dir.exists()
+
+
 def test_entry_without_stored_settings_falls_back_to_defaults(script: Path, tts: ToneEngine):
     entry = dataclasses.replace(_read(script, tts).entry, render_settings=None)
     settings = Settings(tts=TTSSettings(rate_pct=5))

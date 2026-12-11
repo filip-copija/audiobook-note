@@ -15,28 +15,34 @@ import contextlib
 import dataclasses
 import inspect
 import logging
+import shutil
 import tempfile
 from collections.abc import Callable, Collection, Iterator
 from pathlib import Path
 from typing import Any
 
-from notecast import sync
+from notecast import audio, sync
 from notecast.config import Settings, STTSettings
 from notecast.jobs import JobContext
 from notecast.library import Entry, Library
 from notecast.paths import AppPaths
 from notecast.script_parser import Script, parse_file
 from notecast.stt import base as stt_base
+from notecast.stt import export
 from notecast.stt import verify as verifier
-from notecast.stt.base import STTEngine, VerifyReport
+from notecast.stt.base import STTEngine, Transcript, VerifyReport
 from notecast.tts import pipeline
 from notecast.tts.base import RenderResult, RenderSettings, TTSEngine
 from notecast.tts.cache import LineCache
 
 AUDIO_NAME = "audio.mp3"
 PEAKS_NAME = "peaks.json"
+# Regenerated versions wait here until the user keeps or drops them.
+CANDIDATES_DIR = "candidates"
 # Share of the progress bar for the render when a verification follows it.
 _RENDER_SHARE = 0.7
+# Share of the progress bar for the transcription (the rest: exports, entry, upload).
+_TRANSCRIBE_SHARE = 0.95
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +82,45 @@ class RegenerateOutcome:
     report: VerifyReport
     replaced: bool
     upload: sync.SyncResult | None
+
+
+@dataclasses.dataclass(frozen=True)
+class TranscribeOutcome:
+    """Result of ``transcribe_to_library``.
+
+    Attributes:
+        entry: The new transcript entry (after the upload).
+        transcript: The transcript with segment and word times.
+        exports: Files written to ``export_dir``; empty when none was given.
+        upload: The automatic upload, or None when automatic upload is off.
+    """
+
+    entry: Entry
+    transcript: Transcript
+    exports: tuple[Path, ...]
+    upload: sync.SyncResult | None
+
+
+@dataclasses.dataclass(frozen=True)
+class Candidate:
+    """A regenerated version of an entry's recording, waiting for keep or drop.
+
+    It lives in its own folder under the cache dir, outside the entry, so the
+    entry stays unchanged until ``accept_candidate``.
+
+    Attributes:
+        entry_id: The entry it would replace the audio of.
+        dir: The candidate's folder (removed by accept or discard).
+        lines: The re-synthesized script lines.
+        render: The candidate render (paths inside ``dir``).
+        report: Verification of the candidate.
+    """
+
+    entry_id: str
+    dir: Path
+    lines: tuple[int, ...]
+    render: RenderResult
+    report: VerifyReport
 
 
 class _Phase(JobContext):
@@ -125,12 +170,22 @@ def _accepts_data(report: Callable[..., None]) -> bool:
     return any(p.name == "data" or p.kind is inspect.Parameter.VAR_KEYWORD for p in params)
 
 
-def default_stt(settings: STTSettings, paths: AppPaths | None = None) -> STTEngine:
-    """Returns the configured STT engine (Whisper gets the settings passed in)."""
+def default_stt(
+    settings: STTSettings,
+    paths: AppPaths | None = None,
+    *,
+    model: str | None = None,
+    device: str | None = None,
+) -> STTEngine:
+    """Returns the configured STT engine (Whisper gets the settings and overrides passed in).
+
+    Raises:
+        ValueError: If ``device`` is unknown.
+    """
     from notecast.stt import whisper  # Imported here: it registers the engine.
 
     if settings.engine == whisper.ENGINE_NAME:
-        return whisper.WhisperEngine(settings, paths)
+        return whisper.WhisperEngine(settings, paths, model=model, device=device)
     return stt_base.engine_for(settings.engine)
 
 
@@ -213,6 +268,113 @@ def read_to_library(
     return ReadOutcome(entry, _at_entry(result, entry), report, upload)
 
 
+def transcribe_to_library(
+    source: Path,
+    settings: Settings,
+    ctx: JobContext,
+    *,
+    language: str | None = None,
+    model: str | None = None,
+    device: str | None = None,
+    stt: STTEngine | None = None,
+    paths: AppPaths | None = None,
+    formats: Collection[str] = export.FORMATS,
+    export_dir: Path | None = None,
+) -> TranscribeOutcome:
+    """Transcribes a recording locally into a new transcript entry, then uploads it.
+
+    The entry holds the transcript in every format of ``formats`` and the
+    recording; a video keeps only its audio track. A cancel or failure leaves
+    no entry.
+
+    Args:
+        source: Audio or video file.
+        settings: User settings (STT, library, sync).
+        ctx: Job context for progress and cancellation.
+        language: Language code, ``auto`` or empty to detect it; None uses
+            ``settings.stt.language``.
+        model: Whisper model overriding the settings.
+        device: ``auto``, ``cuda`` or ``cpu`` overriding the settings.
+        stt: STT engine; None builds the configured one with the overrides.
+        paths: App directories; None builds them from the environment.
+        formats: Export formats, from ``export.FORMATS``.
+        export_dir: Also write the exports here, named after ``source``.
+
+    Returns:
+        The entry, the transcript, the exports and the upload result.
+
+    Raises:
+        FileNotFoundError: If ``source`` does not exist.
+        ValueError: If a format or the device is unknown, or the file cannot be decoded.
+        JobCancelled: If cancelled.
+        AudioError: If a video's audio track cannot be extracted.
+    """
+    paths = paths or AppPaths.from_env()
+    if not formats or (unknown := [fmt for fmt in formats if fmt not in export.FORMATS]):
+        raise ValueError(f"unknown format {', '.join(unknown) if formats else '(none)'}")
+    if not source.is_file():
+        raise FileNotFoundError(source)
+    engine = stt or default_stt(settings.stt, paths, model=model, device=device)
+    transcript = engine.transcribe(
+        source,
+        settings.stt.language if language is None else language,
+        _Phase(ctx, 0.0, _TRANSCRIBE_SHARE),
+    )
+    ctx.check()
+    with Library.open(settings, paths) as library:
+        with _work_dir(paths, "transcribe") as work:
+            written = export.write(
+                transcript, (export_dir or work) / source.stem, formats, title=source.name
+            )
+            duration = _probe_duration(source)
+            if duration is None:
+                duration = transcript.segments[-1].end_s if transcript.segments else 0.0
+            stored = _entry_audio(source, work)
+            ctx.check()
+            entry = library.add_entry(
+                "transcript",
+                source.name,
+                stored,
+                duration_s=duration,
+                engine=transcript.engine,
+                source_path=source.resolve(),
+                transcript_files=written,
+            )
+        logger.info("transcribed %s into library entry %s", source.name, entry.id)
+        upload = sync.auto_upload(library, entry.id, settings.sync)
+        entry = library.get(entry.id)
+    ctx.report(1.0)
+    return TranscribeOutcome(entry, transcript, tuple(written) if export_dir else (), upload)
+
+
+def _probe_duration(path: Path) -> float | None:
+    try:
+        return audio.duration(path)
+    except audio.AudioError:
+        return None
+
+
+def _entry_audio(source: Path, work: Path) -> Path:
+    """Returns the file a transcript entry stores: the input, or only its audio for a video.
+
+    A video would cost disk and upload size for nothing; the player needs only
+    the sound. A file ffprobe cannot read is stored as it is.
+
+    Raises:
+        AudioError: If a video's audio track cannot be extracted.
+    """
+    try:
+        video = audio.has_video(source)
+    except audio.AudioError:
+        return source
+    if not video:
+        return source
+    try:
+        return audio.extract_audio(source, work / f"{source.stem}.mp3")
+    except audio.AudioError as exc:
+        raise audio.AudioError(f"cannot extract the audio track: {exc}") from exc
+
+
 def verify_entry(
     library: Library,
     entry_id: str,
@@ -260,12 +422,10 @@ def regenerate(
     tts_engine: TTSEngine | None = None,
     paths: AppPaths | None = None,
 ) -> RegenerateOutcome:
-    """Re-synthesizes chosen script lines of an entry and verifies the candidate.
+    """Re-synthesizes chosen script lines of an entry and keeps or drops the result.
 
-    The candidate is rendered with the entry's stored render settings, so
-    every other line comes from the line cache. With ``replace`` it becomes
-    the entry's audio (old files to the trash, report stored, automatic
-    upload); without it the candidate is deleted ("keep current").
+    ``render_candidate`` followed by ``accept_candidate`` (``replace``) or
+    ``discard_candidate``, in one call (the CLI form).
 
     Args:
         library: The library holding the entry.
@@ -287,20 +447,67 @@ def regenerate(
             is not an utterance (the message names those lines).
         JobCancelled: If cancelled; the entry is unchanged.
     """
+    candidate = render_candidate(
+        library, entry_id, lines, settings, ctx, stt=stt, tts_engine=tts_engine, paths=paths
+    )
+    if not replace:
+        discard_candidate(candidate)
+        logger.info("regenerate %s lines %s: kept current", entry_id, list(candidate.lines))
+        entry = library.get(entry_id)
+        return RegenerateOutcome(entry, candidate.render, candidate.report, False, None)
+    return accept_candidate(library, candidate, settings)
+
+
+def render_candidate(
+    library: Library,
+    entry_id: str,
+    lines: Collection[int],
+    settings: Settings,
+    ctx: JobContext,
+    *,
+    stt: STTEngine | None = None,
+    tts_engine: TTSEngine | None = None,
+    paths: AppPaths | None = None,
+) -> Candidate:
+    """Renders a new version of an entry with ``lines`` re-synthesized and verifies it.
+
+    The candidate is rendered with the entry's stored render settings, so
+    every other line comes from the line cache. The entry is not touched.
+
+    Args:
+        library: The library holding the entry.
+        entry_id: Entry to fix; it must have a script.
+        lines: Script line numbers of utterances to re-synthesize.
+        settings: User settings (voices, STT).
+        ctx: Job context for progress and cancellation.
+        stt: STT engine for the verification; None uses the configured one.
+        tts_engine: TTS engine; None uses the engine stored with the entry.
+        paths: App directories; None builds them from the environment.
+
+    Returns:
+        The candidate; pass it to ``accept_candidate`` or ``discard_candidate``.
+
+    Raises:
+        EntryNotFound: If no entry has this id.
+        ValueError: If the entry has no script or a line is not an utterance.
+        JobCancelled: If cancelled; no candidate folder is left.
+    """
     paths = paths or AppPaths.from_env()
     entry = library.get(entry_id)
     script = entry_script(entry)
     wanted = spoken_lines(script, lines)
     render_settings = _stored_render_settings(entry, settings)
     engine = stt or default_stt(settings.stt, paths)
-
-    with _work_dir(paths, "regen") as work:
+    root = paths.cache_dir / CANDIDATES_DIR
+    root.mkdir(parents=True, exist_ok=True)
+    folder = Path(tempfile.mkdtemp(prefix=f"{entry_id}-", dir=root))
+    try:
         result = _render(
             script,
             render_settings,
             settings,
             _Phase(ctx, 0.0, 0.3),
-            work,
+            folder,
             paths=paths,
             engine=tts_engine,
             force_lines=wanted,
@@ -309,22 +516,52 @@ def regenerate(
             script, result.mp3_path, engine, settings.stt.language, _Phase(ctx, 0.3, 1.0)
         )
         ctx.check()
-        if not replace:
-            logger.info("regenerate %s lines %s: kept current", entry_id, wanted)
-            return RegenerateOutcome(entry, result, report, replaced=False, upload=None)
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+    logger.info("regenerate %s lines %s: candidate ready", entry_id, wanted)
+    return Candidate(entry_id, folder, tuple(wanted), result, report)
+
+
+def accept_candidate(
+    library: Library, candidate: Candidate, settings: Settings
+) -> RegenerateOutcome:
+    """Swaps a candidate in as the entry's audio ("Podmień plik").
+
+    The old audio goes to the trash, the candidate's report is stored and
+    the entry is uploaded when automatic upload is on. The candidate folder
+    is removed either way.
+
+    Raises:
+        EntryNotFound: If the entry was removed meanwhile.
+        FileNotFoundError: If the candidate's files are gone.
+    """
+    result = candidate.render
+    try:
         library.replace_audio(
-            entry_id,
+            candidate.entry_id,
             result.mp3_path,
             duration_s=result.duration_s,
             peaks_path=result.peaks_path,
             line_starts=result.line_starts,
             m4b_path=result.m4b_path,
         )
-    library.set_verify(entry_id, report.match_pct, dataclasses.asdict(report))
-    logger.info("regenerate %s lines %s: replaced", entry_id, wanted)
-    upload = sync.auto_upload(library, entry_id, settings.sync)
-    entry = library.get(entry_id)
-    return RegenerateOutcome(entry, _at_entry(result, entry), report, replaced=True, upload=upload)
+    finally:
+        discard_candidate(candidate)
+    library.set_verify(
+        candidate.entry_id, candidate.report.match_pct, dataclasses.asdict(candidate.report)
+    )
+    logger.info("regenerate %s lines %s: replaced", candidate.entry_id, list(candidate.lines))
+    upload = sync.auto_upload(library, candidate.entry_id, settings.sync)
+    entry = library.get(candidate.entry_id)
+    return RegenerateOutcome(
+        entry, _at_entry(result, entry), candidate.report, replaced=True, upload=upload
+    )
+
+
+def discard_candidate(candidate: Candidate) -> None:
+    """Drops a candidate ("Zostaw obecny"): its folder is deleted, the entry stays as it was."""
+    shutil.rmtree(candidate.dir, ignore_errors=True)
 
 
 def _render(
