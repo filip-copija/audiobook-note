@@ -3,8 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from notecast import config, doctor
-from notecast.config import Settings, STTSettings
+from notecast import config, doctor, sync
+from notecast.config import Settings, STTSettings, SyncSettings
 from notecast.library import Library
 from notecast.paths import AppPaths
 from notecast.stt import whisper
@@ -95,8 +95,50 @@ def test_config_check(paths: AppPaths) -> None:
 
 def test_run_checks_includes_new_rows(monkeypatch: pytest.MonkeyPatch, paths: AppPaths) -> None:
     monkeypatch.setattr(whisper, "cuda_device_count", lambda: 0)
+    monkeypatch.setattr(sync, "rclone_path", lambda: None)
     names = [check.name for check in doctor.run_checks(paths)]
-    assert names[-4:] == ["config", "library", "cuda", "whisper model"]
+    assert names[-5:] == ["config", "library", "cuda", "whisper model", "rclone"]
+
+
+def test_rclone_check_present(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sync, "rclone_path", lambda: "/usr/bin/rclone")
+    monkeypatch.setattr(sync, "version", lambda: "v1.60.1")
+    check = doctor.check_rclone(Settings())
+    assert (check.ok, check.required) == (True, False)
+    assert check.detail == "v1.60.1; no remote set (sync.remote)"
+    settings = Settings(sync=SyncSettings(remote="gdrive:", path="notecast", auto=True))
+    assert doctor.check_rclone(settings).detail == (
+        "v1.60.1; remote gdrive:notecast, automatic upload"
+    )
+    settings = Settings(sync=SyncSettings(remote="nc", path="a"))
+    assert doctor.check_rclone(settings).detail.endswith("remote nc:a, manual upload")
+
+
+def test_rclone_check_missing_is_a_warning(
+    monkeypatch: pytest.MonkeyPatch, paths: AppPaths, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sync, "rclone_path", lambda: None)
+    check = doctor.check_rclone(Settings())
+    assert (check.ok, check.required) == (False, False)
+    assert "https://rclone.org" in check.detail
+    rows = doctor.run_checks(paths)
+    assert doctor.format_table(rows).splitlines()[-1].startswith("WARN  rclone")
+    # A missing optional rclone never fails doctor on its own.
+    assert doctor.exit_code([doctor.check_python(), check]) == 0
+
+
+def test_rclone_check_broken_binary(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken() -> str:
+        raise sync.SyncError("cannot run rclone: exec format error")
+
+    monkeypatch.setattr(sync, "rclone_path", lambda: "/usr/bin/rclone")
+    monkeypatch.setattr(sync, "version", broken)
+    check = doctor.check_rclone(Settings())
+    assert (check.ok, check.required, check.detail) == (
+        False,
+        False,
+        "cannot run rclone: exec format error",
+    )
 
 
 def test_library_check_uses_custom_dir(tmp_path: Path, paths: AppPaths) -> None:

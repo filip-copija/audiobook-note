@@ -30,7 +30,7 @@ def test_list_search_and_sort(
     assert main(["library", "list"]) == 0
     lines = capsys.readouterr().out.splitlines()
     assert [line.split()[0] for line in lines] == [entries[1].id, entries[0].id]
-    assert lines[1].endswith("1:02:05  Łódź nocą")
+    assert lines[1].endswith("1:02:05  off      Łódź nocą")
     assert lines[0].split()[1:3] == ["tts", "1:01"]
 
     assert main(["library", "list", "ŁÓDŹ"]) == 0

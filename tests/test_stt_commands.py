@@ -6,9 +6,11 @@ from pathlib import Path
 
 import pytest
 
+from notecast import config, sync
 from notecast.cli import main
+from notecast.config import Settings, SyncSettings
 from notecast.jobs import JobCancelled, JobContext
-from notecast.library import Library
+from notecast.library import Entry, Library
 from notecast.stt import commands
 from notecast.stt.base import Segment, STTEngine, Transcript, Word
 
@@ -72,6 +74,63 @@ def test_transcribe_writes_exports_and_library_entry(
     assert entry.source_path == str(audio.resolve())
     assert entry.transcript_files == ("transcript.txt", "transcript.srt", "transcript.md")
     assert entry.audio_path.read_bytes() == b"fake audio"
+
+
+def _auto_upload_config(remote: str = "gdrive") -> None:
+    config.save(Settings(sync=SyncSettings(remote=remote, path="notecast", auto=True)))
+
+
+class FakeUpload:
+    def __init__(self, error: Exception | None = None) -> None:
+        self.error = error
+        self.calls: list[tuple[str, str, str]] = []
+
+    def __call__(self, entry: Entry, remote: str, path: str, ctx: object, **kwargs: object):
+        self.calls.append((entry.id, remote, path))
+        if self.error:
+            raise self.error
+        return sync.SyncResult(entry.id, f"{remote}:{path}/{entry.id}", transferred=5, bytes=9)
+
+
+def test_transcribe_does_not_upload_when_auto_is_off(
+    engine: FakeEngine, audio: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    upload = FakeUpload()
+    monkeypatch.setattr(sync, "upload", upload)
+    config.save(Settings(sync=SyncSettings(remote="gdrive", auto=False)))
+    assert main(["transcribe", str(audio)]) == 0
+    assert upload.calls == []
+    assert Library.open().entries()[0].sync_status == "off"
+    assert "upload" not in capsys.readouterr().out
+
+
+def test_transcribe_uploads_automatically(
+    engine: FakeEngine, audio: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    upload = FakeUpload()
+    monkeypatch.setattr(sync, "upload", upload)
+    _auto_upload_config()
+    assert main(["transcribe", str(audio)]) == 0
+    [entry] = Library.open().entries()
+    assert upload.calls == [(entry.id, "gdrive", "notecast")]
+    assert entry.sync_status == "synced"
+    out = capsys.readouterr().out.splitlines()
+    assert out[-1] == f"uploaded to gdrive:notecast/{entry.id} (5 files copied)"
+
+
+def test_transcribe_succeeds_when_auto_upload_fails(
+    engine: FakeEngine, audio: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    monkeypatch.setattr(sync, "upload", FakeUpload(sync.SyncError("didn't find section")))
+    _auto_upload_config("nosuch")
+    assert main(["transcribe", str(audio)]) == 0
+    [entry] = Library.open().entries()
+    assert (entry.sync_status, entry.sync_error) == ("error", "didn't find section")
+    captured = capsys.readouterr()
+    assert captured.out.splitlines()[-1].startswith("library entry: ")
+    assert f"upload failed: didn't find section (retry with: notecast sync {entry.id})" in (
+        captured.err
+    )
 
 
 def test_transcribe_format_and_output_dir(
