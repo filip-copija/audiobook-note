@@ -64,7 +64,8 @@ def _with_library(action: Action) -> Callable[[argparse.Namespace], int]:
 def _list(library: Library, args: argparse.Namespace) -> int:
     entries = library.entries(args.query, sort=args.sort, descending=not args.asc, kind=args.kind)
     for entry in entries:
-        print(f"{entry.id}  {entry.kind:<10}  {_clock(entry.duration_s):>8}  {entry.title}")
+        duration = _clock(entry.duration_s)
+        print(f"{entry.id}  {entry.kind:<10}  {duration:>8}  {entry.sync_status:<7}  {entry.title}")
     if not entries:
         print("no entries", file=sys.stderr)
     return 0
