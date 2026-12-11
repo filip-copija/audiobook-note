@@ -38,8 +38,8 @@ def test_field_lists_match_design() -> None:
         "engine", "voice", "rate_pct", "paragraph_pause_s", "chapter_pause_s", "m4b",
     ]  # fmt: skip
     assert _field_names(tts_base.RenderResult) == [
-        "mp3_path", "m4b_path", "duration_s", "chapters", "engine", "voice",
-        "cached_lines", "synthesized_lines",
+        "mp3_path", "m4b_path", "peaks_path", "duration_s", "chapters", "line_starts",
+        "engine", "voice", "cached_lines", "synthesized_lines",
     ]  # fmt: skip
     assert _field_names(stt_base.Transcript) == ["segments", "language", "engine", "model"]
     assert _field_names(stt_base.Segment) == ["start_s", "end_s", "text"]
