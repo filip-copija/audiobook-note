@@ -6,14 +6,13 @@ import argparse
 import dataclasses
 import json
 import logging
-import shutil
-import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TextIO
 
-from notecast import config
+from notecast import audio, config
+from notecast.audio import AudioError
 from notecast.jobs import FINISHED, JobCancelled, JobContext, JobManager, JobStatus
 from notecast.library import Library
 from notecast.script_parser import ScriptError, parse_file
@@ -25,7 +24,6 @@ from notecast.stt.whisper import DEVICES, ENGINE_NAME, WhisperEngine
 EXIT_ERROR = 1
 EXIT_CANCELLED = 130
 _POLL_S = 0.5
-_PROBE_TIMEOUT_S = 30
 _OPS_PL = {"missing": "pominięte", "extra": "dodane", "changed": "inne słowo"}
 
 logger = logging.getLogger(__name__)
@@ -164,17 +162,9 @@ def format_report(report: VerifyReport) -> str:
 
 def probe_duration(path: Path) -> float | None:
     """Returns the media duration from ffprobe, or None if it cannot tell."""
-    ffprobe = shutil.which("ffprobe")
-    if ffprobe is None:
-        return None
-    argv = [ffprobe, "-v", "error", "-show_entries", "format=duration"]
-    argv += ["-of", "default=noprint_wrappers=1:nokey=1", str(path)]
     try:
-        result = subprocess.run(
-            argv, capture_output=True, text=True, timeout=_PROBE_TIMEOUT_S, check=False
-        )
-        return float(result.stdout.strip())
-    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return audio.duration(path)
+    except AudioError:
         return None
 
 
