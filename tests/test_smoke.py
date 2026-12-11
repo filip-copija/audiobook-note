@@ -47,6 +47,8 @@ def test_doctor_fails_without_ffmpeg(
     monkeypatch.setattr(
         doctor.shutil, "which", lambda name: None if name == "ffmpeg" else real_which(name)
     )
+    # The edge-tts check would open a real connection; it is optional either way.
+    monkeypatch.setattr("notecast.tts.edge.reachable", lambda timeout_s=3.0: False)
     assert main(["doctor"]) == 1
     ffmpeg_row = next(line for line in capsys.readouterr().out.splitlines() if "ffmpeg" in line)
     assert ffmpeg_row.startswith("FAIL")

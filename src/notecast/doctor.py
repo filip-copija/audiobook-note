@@ -103,6 +103,37 @@ def check_config(paths: AppPaths) -> tuple[Check, Settings]:
     return Check("config", True, detail), settings
 
 
+def check_edge() -> Check:
+    """Checks that the online edge-tts service answers (optional: Piper reads offline)."""
+    from notecast.tts import edge  # Lazy: edge-tts and aiohttp are slow to import.
+
+    if edge.reachable():
+        return Check("edge-tts", True, f"{edge.SERVICE_HOST} reachable", False)
+    detail = f"{edge.SERVICE_HOST} not reachable (offline?); engine auto reads with Piper"
+    return Check("edge-tts", False, detail, False)
+
+
+def check_piper_voices(settings: Settings, paths: AppPaths) -> Check:
+    """Checks that piper-tts is installed and the configured Piper voices are downloaded."""
+    from notecast.tts import piper
+
+    if not piper.package_installed():
+        return Check("piper voices", False, f"piper-tts not installed; {piper.INSTALL_HINT}", False)
+    tts = settings.tts
+    voices = list(
+        dict.fromkeys(
+            voice
+            for voice in (tts.lector_voice_piper, tts.voice_female_piper, tts.voice_male_piper)
+            if voice
+        )
+    )
+    missing = [voice for voice in voices if not piper.voice_present(voice, paths)]
+    if missing:
+        detail = f"not downloaded: {', '.join(missing)}; the first offline read downloads them"
+        return Check("piper voices", False, detail, False)
+    return Check("piper voices", True, f"{', '.join(voices)} downloaded", False)
+
+
 def check_cuda() -> Check:
     """Reports whether CTranslate2 sees an NVIDIA GPU (optional: CPU works too)."""
     count = whisper.cuda_device_count()
@@ -175,6 +206,8 @@ def run_checks(paths: AppPaths) -> list[Check]:
         check_dirs_writable(paths),
         config_check,
         check_library(settings, paths),
+        check_edge(),
+        check_piper_voices(settings, paths),
         check_cuda(),
         check_whisper_model(settings, paths),
         check_rclone(settings),

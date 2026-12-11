@@ -4,10 +4,11 @@ from pathlib import Path
 import pytest
 
 from notecast import config, doctor, sync
-from notecast.config import Settings, STTSettings, SyncSettings
+from notecast.config import Settings, STTSettings, SyncSettings, TTSSettings
 from notecast.library import Library
 from notecast.paths import AppPaths
 from notecast.stt import whisper
+from notecast.tts import edge, piper
 
 
 @pytest.fixture
@@ -96,8 +97,68 @@ def test_config_check(paths: AppPaths) -> None:
 def test_run_checks_includes_new_rows(monkeypatch: pytest.MonkeyPatch, paths: AppPaths) -> None:
     monkeypatch.setattr(whisper, "cuda_device_count", lambda: 0)
     monkeypatch.setattr(sync, "rclone_path", lambda: None)
-    names = [check.name for check in doctor.run_checks(paths)]
-    assert names[-5:] == ["config", "library", "cuda", "whisper model", "rclone"]
+    monkeypatch.setattr(edge, "reachable", lambda timeout_s=3.0: False)
+    checks = doctor.run_checks(paths)
+    names = [check.name for check in checks]
+    assert names[-7:] == [
+        "config", "library", "edge-tts", "piper voices", "cuda", "whisper model", "rclone",
+    ]  # fmt: skip
+    assert all(not check.required for check in checks[-5:])
+
+
+def test_edge_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(edge, "reachable", lambda timeout_s=3.0: True)
+    check = doctor.check_edge()
+    assert (check.ok, check.required) == (True, False)
+    assert check.detail == f"{edge.SERVICE_HOST} reachable"
+    monkeypatch.setattr(edge, "reachable", lambda timeout_s=3.0: False)
+    check = doctor.check_edge()
+    assert (check.ok, check.required) == (False, False)
+    assert "not reachable" in check.detail and "Piper" in check.detail
+    assert doctor.exit_code([check]) == 0
+
+
+@pytest.mark.parametrize(
+    ("installed", "present", "ok", "detail"),
+    [
+        (True, {"pl_PL-gosia-medium", "pl_PL-bass-high"}, True,
+         "pl_PL-gosia-medium, pl_PL-bass-high downloaded"),
+        (True, {"pl_PL-gosia-medium"}, False, "not downloaded: pl_PL-bass-high;"),
+        (True, set(), False, "not downloaded: pl_PL-gosia-medium, pl_PL-bass-high;"),
+        (False, set(), False, "piper-tts not installed"),
+    ],
+)  # fmt: skip
+def test_piper_voices_check(
+    monkeypatch: pytest.MonkeyPatch,
+    paths: AppPaths,
+    installed: bool,
+    present: set[str],
+    ok: bool,
+    detail: str,
+) -> None:
+    seen: list[AppPaths | None] = []
+
+    def voice_present(voice: str, paths: AppPaths | None = None) -> bool:
+        seen.append(paths)
+        return voice in present
+
+    monkeypatch.setattr(piper, "package_installed", lambda: installed)
+    monkeypatch.setattr(piper, "voice_present", voice_present)
+    check = doctor.check_piper_voices(Settings(), paths)
+    assert (check.ok, check.required) == (ok, False)
+    assert detail in check.detail
+    assert set(seen) <= {paths}
+
+
+def test_piper_voices_check_includes_the_lector_voice(
+    monkeypatch: pytest.MonkeyPatch, paths: AppPaths
+) -> None:
+    monkeypatch.setattr(piper, "package_installed", lambda: True)
+    monkeypatch.setattr(piper, "voice_present", lambda voice, paths=None: False)
+    settings = Settings(tts=TTSSettings(lector_voice_piper="pl_PL-darkman-medium",
+                                        voice_male_piper="pl_PL-darkman-medium"))  # fmt: skip
+    check = doctor.check_piper_voices(settings, paths)
+    assert "not downloaded: pl_PL-darkman-medium, pl_PL-gosia-medium;" in check.detail
 
 
 def test_rclone_check_present(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -121,6 +182,7 @@ def test_rclone_check_missing_is_a_warning(
     check = doctor.check_rclone(Settings())
     assert (check.ok, check.required) == (False, False)
     assert "https://rclone.org" in check.detail
+    monkeypatch.setattr(edge, "reachable", lambda timeout_s=3.0: False)
     rows = doctor.run_checks(paths)
     assert doctor.format_table(rows).splitlines()[-1].startswith("WARN  rclone")
     # A missing optional rclone never fails doctor on its own.
