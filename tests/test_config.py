@@ -80,3 +80,22 @@ def test_old_azure_region_still_loads(
     assert settings.stt.model_cpu == "base"
     assert not hasattr(settings.stt, "azure_region")
     assert "stt.azure_region" in caplog.text
+
+
+def test_old_config_gets_the_new_ui_defaults(isolated_home: Path) -> None:
+    path = isolated_home / "config" / "config.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('[ui]\nlanguage = "auto"\n\n[sync]\nremote = "chmura"\n', encoding="utf-8")
+    settings = config.load()
+    assert (settings.ui.close_to_tray, settings.ui.mini_on_top, settings.ui.autostart) == (
+        True,
+        True,
+        False,
+    )
+    assert settings.sync.remote == "chmura"
+    changed = dataclasses.replace(
+        settings, ui=dataclasses.replace(settings.ui, close_to_tray=False, autostart=True)
+    )
+    config.save(changed)
+    assert config.load() == changed
+    assert "close_to_tray = false" in path.read_text(encoding="utf-8")
