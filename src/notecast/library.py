@@ -3,7 +3,10 @@
 Every entry is a folder under the library dir (``Settings.library.dir``, by
 default ``AppPaths.library_dir``) holding its audio, side files and a
 ``meta.json`` that mirrors the database row, so a synced copy describes
-itself. The SQLite index (``library.db``) lives in the data dir.
+itself. The sync state (``LOCAL_FIELDS``) is the exception: it stays in the
+database only, because writing it to ``meta.json`` would change the folder on
+every upload and make the next upload copy it again. The SQLite index
+(``library.db``) lives in the data dir.
 
 ``Library`` is a Repository over that index and the folders: callers never
 touch SQL or entry folders directly.
@@ -44,6 +47,8 @@ AUDIO_STEM = "audio"
 SCRIPT_STEM = "script"
 TRANSCRIPT_STEM = "transcript"
 PEAKS_FILE_NAME = "peaks.json"
+# Entry fields kept out of ``meta.json``: they describe this machine's upload, not the entry.
+LOCAL_FIELDS = frozenset({"sync_status", "sync_error"})
 _BUSY_TIMEOUT_MS = 5000
 _SLUG_MAX = 40
 _GIO_TIMEOUT_S = 30
@@ -106,8 +111,8 @@ class Entry:
         verify_match_pct: Last verification score, if verified.
         position_s: Saved playback position.
         opened: Whether the entry was opened since it was added (the "ready" badge).
-        sync_status: ``off``, ``pending``, ``synced`` or ``error``.
-        sync_error: Last sync error message, if any.
+        sync_status: ``off``, ``pending``, ``synced`` or ``error`` (local only).
+        sync_error: Last sync error message, if any (local only).
     """
 
     id: str
@@ -136,16 +141,19 @@ class Entry:
         return self.dir / self.audio_file
 
     def to_dict(self) -> dict[str, Any]:
-        """Returns a JSON-serializable view; ``dir`` is the folder name only.
+        """Returns a JSON-serializable view of every field; ``dir`` is the folder name only.
 
-        This is exactly what ``meta.json`` holds, so a copied or synced folder
-        never carries an absolute local path.
+        A copied or synced folder therefore never carries an absolute local path.
         """
         data = dataclasses.asdict(self)
         data["dir"] = self.dir.name
         data["line_starts"] = [list(pair) for pair in self.line_starts]
         data["transcript_files"] = list(self.transcript_files)
         return data
+
+    def meta_dict(self) -> dict[str, Any]:
+        """Returns what ``meta.json`` holds: ``to_dict()`` without ``LOCAL_FIELDS``."""
+        return {key: value for key, value in self.to_dict().items() if key not in LOCAL_FIELDS}
 
 
 def library_root(settings: Settings | None = None, paths: AppPaths | None = None) -> Path:
@@ -378,6 +386,37 @@ class Library:
         """
         return self._update(entry_id, opened=opened)
 
+    def set_sync_status(self, entry_id: str, status: SyncStatus, error: str | None = None) -> Entry:
+        """Records the upload state of an entry in the database only.
+
+        ``meta.json`` is not rewritten (see ``LOCAL_FIELDS``), so the entry
+        folder stays byte-identical and an unchanged entry uploads nothing.
+
+        Args:
+            entry_id: Entry to update.
+            status: ``off``, ``pending``, ``synced`` or ``error``.
+            error: The failure message; required for ``error``, cleared otherwise.
+
+        Returns:
+            The updated entry.
+
+        Raises:
+            EntryNotFound: If no entry has this id.
+            ValueError: If ``status`` is unknown, or ``error`` has no message.
+        """
+        if status not in get_args(SyncStatus):
+            raise ValueError(f"unknown sync status {status!r}")
+        if status == "error" and not (error and error.strip()):
+            raise ValueError("an error status needs a message")
+        message = error if status == "error" else None
+        cursor = self._conn().execute(
+            "UPDATE entries SET sync_status = ?, sync_error = ? WHERE id = ?",
+            (status, message, entry_id),
+        )
+        if cursor.rowcount == 0:
+            raise EntryNotFound(entry_id)
+        return self.get(entry_id)
+
     def remove(self, entry_id: str) -> None:
         """Deletes an entry: its folder goes to the trash and its row is dropped.
 
@@ -596,7 +635,7 @@ def _write_meta(entry: Entry) -> None:
     fd, tmp_name = tempfile.mkstemp(dir=entry.dir, prefix=".meta-", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as file:
-            json.dump(entry.to_dict(), file, ensure_ascii=False, indent=2)
+            json.dump(entry.meta_dict(), file, ensure_ascii=False, indent=2)
             file.write("\n")
         os.replace(tmp_name, entry.dir / META_FILE_NAME)
     except BaseException:

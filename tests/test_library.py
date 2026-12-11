@@ -100,14 +100,17 @@ def test_add_copies_files_and_meta_matches_row(tmp_path: Path, lib: Library) -> 
     assert lib.get(entry.id) == entry
 
     meta = _meta(entry)
-    assert meta == entry.to_dict()
+    assert meta == entry.meta_dict()
     assert meta["dir"] == entry.id
+    assert library.LOCAL_FIELDS.isdisjoint(meta)
     row = _row(lib, entry.id)
     assert row == {
         **meta,
         "line_starts": json.dumps(meta["line_starts"]),
         "transcript_files": json.dumps(meta["transcript_files"]),
         "opened": 0,
+        "sync_status": "off",
+        "sync_error": None,
     }
 
 
@@ -171,7 +174,7 @@ def test_rename_position_opened(tmp_path: Path, lib: Library) -> None:
 
     reloaded = Library.open().get(entry.id)
     assert (reloaded.title, reloaded.position_s, reloaded.opened) == ("Nowa nazwa", 61.0, True)
-    assert _meta(reloaded) == reloaded.to_dict()
+    assert _meta(reloaded) == reloaded.meta_dict()
     assert _row(lib, entry.id)["opened"] == 1
 
 
@@ -180,11 +183,56 @@ def test_missing_entry(lib: Library) -> None:
         lambda: lib.get("nope"),
         lambda: lib.rename("nope", "x"),
         lambda: lib.set_position("nope", 1),
+        lambda: lib.set_sync_status("nope", "synced"),
         lambda: lib.remove("nope"),
         lambda: lib.export("nope", Path("x")),
     ):
         with pytest.raises(EntryNotFound):
             call()
+
+
+def test_sync_status_transitions_keep_meta_json_unchanged(tmp_path: Path, lib: Library) -> None:
+    entry = _add(lib, tmp_path)
+    meta_file = entry.dir / library.META_FILE_NAME
+    before = meta_file.read_bytes()
+    mtime = meta_file.stat().st_mtime_ns
+
+    pending = lib.set_sync_status(entry.id, "pending")
+    assert (pending.sync_status, pending.sync_error) == ("pending", None)
+    failed = lib.set_sync_status(entry.id, "error", "remote: brak miejsca")
+    assert (failed.sync_status, failed.sync_error) == ("error", "remote: brak miejsca")
+    reloaded = Library.open().get(entry.id)
+    assert (reloaded.sync_status, reloaded.sync_error) == ("error", "remote: brak miejsca")
+    assert _row(lib, entry.id)["sync_error"] == "remote: brak miejsca"
+    # A later success clears the old message.
+    synced = lib.set_sync_status(entry.id, "synced", "ignored")
+    assert (synced.sync_status, synced.sync_error) == ("synced", None)
+    assert lib.set_sync_status(entry.id, "off").sync_status == "off"
+    assert lib.get(entry.id) == dataclasses.replace(entry, sync_status="off")
+
+    assert meta_file.read_bytes() == before
+    assert meta_file.stat().st_mtime_ns == mtime
+    assert sorted(p.name for p in entry.dir.iterdir()) == ["audio.mp3", "meta.json"]
+
+
+def test_other_updates_keep_sync_state_out_of_meta(tmp_path: Path, lib: Library) -> None:
+    entry = _add(lib, tmp_path)
+    lib.set_sync_status(entry.id, "error", "boom")
+    renamed = lib.rename(entry.id, "Inny tytuł")
+    assert (renamed.sync_status, renamed.sync_error) == ("error", "boom")
+    meta = _meta(renamed)
+    assert meta["title"] == "Inny tytuł"
+    assert library.LOCAL_FIELDS.isdisjoint(meta)
+
+
+def test_set_sync_status_rejects_bad_input(tmp_path: Path, lib: Library) -> None:
+    entry = _add(lib, tmp_path)
+    with pytest.raises(ValueError, match="unknown sync status"):
+        lib.set_sync_status(entry.id, "done")  # type: ignore[arg-type]
+    for message in (None, "", "  "):
+        with pytest.raises(ValueError, match="needs a message"):
+            lib.set_sync_status(entry.id, "error", message)
+    assert lib.get(entry.id).sync_status == "off"
 
 
 def test_remove_moves_folder_to_library_trash(tmp_path: Path, lib: Library) -> None:
@@ -219,7 +267,7 @@ def test_replace_audio(tmp_path: Path, lib: Library) -> None:
     assert sorted(p.name for p in entry.dir.iterdir()) == ["audio.mp3", "meta.json", "peaks.json"]
     old = list((lib.root / library.TRASH_DIR_NAME).iterdir())
     assert [p.read_text() for p in old] == ["audio"]
-    assert _meta(updated) == updated.to_dict() == lib.get(entry.id).to_dict()
+    assert _meta(updated) == updated.meta_dict() == lib.get(entry.id).meta_dict()
 
     with pytest.raises(FileNotFoundError):
         lib.replace_audio(entry.id, tmp_path / "missing.mp3")
