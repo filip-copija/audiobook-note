@@ -44,6 +44,21 @@ def test_voices_for_script_lektor_and_podcast() -> None:
     assert voices.voices_for_script(podcast, "edge", TTS, override="x") == {"A": "x", "B": "x"}
 
 
+def test_lector_voice_overrides_glosy_for_l_only() -> None:
+    zenski = parse("# TYTUL: T\n# GLOSY: L=zenski\nL: Tekst.\n")
+    assert voices.voices_for_script(zenski, "edge", TTS) == {"L": "pl-PL-MarekNeural"}
+    # Piper has no lector voice by default, so GLOSY still decides.
+    assert voices.voices_for_script(zenski, "piper", TTS) == {"L": "pl_PL-gosia-medium"}
+    follow_glosy = TTSSettings(lector_voice_edge="")
+    assert voices.voices_for_script(zenski, "edge", follow_glosy) == {"L": "pl-PL-ZofiaNeural"}
+    assert voices.voices_for_script(zenski, "edge", TTS, override="x") == {"L": "x"}
+    podcast = parse("# TYTUL: T\n# TRYB: podcast\nA: Raz.\nB: Dwa.\n")
+    assert voices.voices_for_script(podcast, "edge", TTS) == {
+        "A": "pl-PL-ZofiaNeural",
+        "B": "pl-PL-MarekNeural",
+    }
+
+
 def test_catalogue_defaults_are_listed() -> None:
     ids = {(v.engine, v.id) for v in voices.catalogue()}
     for engine in ("edge", "piper"):

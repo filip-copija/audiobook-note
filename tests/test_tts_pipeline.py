@@ -105,8 +105,8 @@ def test_texts_sent_are_exactly_the_utterances(tmp_path: Path) -> None:
     # Every chunk is a verbatim slice of its utterance; the long line was split.
     assert len(sent) > len(script.utterances)
     assert all(any(t in u.text for u in script.utterances) for t in sent)
-    assert {voice for _, voice, _ in engine.sent} == {"pl-PL-ZofiaNeural"}
-    assert result.voice == "pl-PL-ZofiaNeural" and result.engine == "edge"
+    assert {voice for _, voice, _ in engine.sent} == {"pl-PL-MarekNeural"}
+    assert result.voice == "pl-PL-MarekNeural" and result.engine == "edge"
     assert (result.cached_lines, result.synthesized_lines) == (0, 4)
 
 

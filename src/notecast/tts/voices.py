@@ -11,6 +11,8 @@ from notecast.tts.base import TTSEngine
 
 # Read by the settings preview and `notecast voices --sample`; it is not part
 # of any script, so it may be any Polish sentence.
+# Speaker id of the single reader in lektor mode.
+LECTOR = "L"
 SAMPLE_PHRASE = (
     "Dzień dobry. To jest próbka głosu lektora. Klucz 256-bitowy zastępuje dziś klucz 3072-bitowy."
 )
@@ -79,10 +81,13 @@ def voices_for_script(
         override: A voice id that replaces every mapping (``--voice``).
 
     Returns:
-        Speaker (``L``, ``A``, ``B``) to engine voice id.
+        Speaker (``L``, ``A``, ``B``) to engine voice id; the lector uses
+        ``tts.lector_voice_<engine>`` when that is set.
     """
+    lector: str = getattr(tts, f"lector_voice_{engine}", "")
     return {
-        speaker: override or voice_for_role(role, engine, tts)
+        speaker: override
+        or (lector if speaker == LECTOR and lector else voice_for_role(role, engine, tts))
         for speaker, role in script.voices.items()
     }
 

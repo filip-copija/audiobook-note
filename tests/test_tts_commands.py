@@ -76,7 +76,7 @@ def test_read_writes_mp3_and_summary(
     assert script.with_suffix(".mp3").exists()
     assert script.with_name("skrypt.peaks.json").exists()
     assert "engine:    edge" in out
-    assert "voice:     pl-PL-ZofiaNeural" in out
+    assert "voice:     pl-PL-MarekNeural" in out
     assert "lines:     0 cached, 2 synthesized" in out
     assert "chapters:  1" in out
     assert f"output:    {script.with_suffix('.mp3')}" in out

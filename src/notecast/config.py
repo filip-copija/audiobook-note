@@ -28,9 +28,15 @@ class ConfigError(Exception):
 
 @dataclasses.dataclass(frozen=True)
 class TTSSettings:
-    """Speech synthesis settings."""
+    """Speech synthesis settings.
+
+    ``lector_voice_<engine>``, when set, reads every ``L:`` line whatever
+    ``GLOSY`` says; empty means the script's ``GLOSY`` role picks the voice.
+    """
 
     engine: str = "auto"
+    lector_voice_edge: str = "pl-PL-MarekNeural"
+    lector_voice_piper: str = ""
     voice_female_edge: str = "pl-PL-ZofiaNeural"
     voice_male_edge: str = "pl-PL-MarekNeural"
     voice_female_piper: str = "pl_PL-gosia-medium"
