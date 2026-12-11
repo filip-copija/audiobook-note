@@ -117,3 +117,60 @@ def test_normalization_is_for_comparison_only() -> None:
     assert spelling_form("Er-es-a") == "rsa"
     assert spelling_form("e-mail") == "email"
     assert spelling_form("3,5") == spelling_form("3.5") == "35"
+
+
+@pytest.mark.parametrize(
+    ("script_text", "heard_text", "script_words", "heard_words"),
+    [
+        # The three Whisper number diffs on the example script.
+        ("notatki z 8 grudnia 2026.", "notatki z 8 grudnia 2 1026 roku",
+         ("2026.",), ("2", "1026", "roku")),
+        ("klucz 256-bitowy zamiast 3072-bitowego.", "klucz 256-bitowy zamiast 1072 -trójbitowego",
+         ("3072-bitowego.",), ("1072", "-trójbitowego")),
+        ("złamanie kluczy 2048-bitowych. Te", "złamanie kluczy 1048 dwubitowych. Te",
+         ("2048-bitowych.",), ("1048", "dwubitowych.")),
+        # edge-tts reads the date with "roku"; Whisper may write it "rok" or "r.".
+        ("notatki z 8 grudnia 2026.", "notatki z 8 grudnia 2026 roku", (), ("roku",)),
+        ("we wrześniu 2026 to nie", "we wrześniu 2026 rok to nie", (), ("rok",)),
+        ("we wrześniu 2026 to nie", "we wrześniu 2026 r. to nie", (), ("r.",)),
+    ],
+)  # fmt: skip
+def test_number_rules_give_spelling(
+    script_text: str,
+    heard_text: str,
+    script_words: tuple[str, ...],
+    heard_words: tuple[str, ...],
+) -> None:
+    script = parse(HEADER + f"L: {script_text}\n")
+    report = verify(script, _heard(heard_text))
+    assert [(d.op, d.script_words, d.heard_words) for d in report.diffs] == [
+        ("spelling", script_words, heard_words)
+    ]
+    assert report.match_pct == 100.0
+    assert script.utterances[0].text == script_text  # comparison only
+
+
+@pytest.mark.parametrize(
+    ("script_text", "heard_text", "expected"),
+    [
+        # A changed word next to a number is still reported (not every script word has a digit).
+        ("liczby 2026 są", "liczba 2 1026 są",
+         ("changed", ("liczby", "2026"), ("liczba", "2", "1026"))),
+        # A number heard without any digit.
+        ("we wrześniu 2026 to", "we wrześniu dwa tysiące to",
+         ("changed", ("2026",), ("dwa", "tysiące"))),
+        # A dropped number.
+        ("we wrześniu 2026 to", "we wrześniu to", ("missing", ("2026",), ())),
+        # A plain changed word.
+        ("klucz prywatny to", "klucz publiczny to", ("changed", ("prywatny",), ("publiczny",))),
+        # "roku" not after a number, and another word after a number.
+        ("w tym miesiącu", "w tym roku miesiącu", ("extra", (), ("roku",))),
+        ("rok 2026 minął", "rok 2026 już minął", ("extra", (), ("już",))),
+    ],
+)  # fmt: skip
+def test_number_rules_keep_real_differences(
+    script_text: str, heard_text: str, expected: tuple[str, tuple[str, ...], tuple[str, ...]]
+) -> None:
+    report = verify(parse(HEADER + f"L: {script_text}\n"), _heard(heard_text))
+    assert [(d.op, d.script_words, d.heard_words) for d in report.diffs] == [expected]
+    assert report.match_pct < 100.0
