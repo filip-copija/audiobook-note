@@ -1,7 +1,8 @@
 """STT engine interface (Strategy pattern), its factory and the result types.
 
-Whisper and Azure implement ``STTEngine`` and register under their config
-name; callers use ``engine_for(name)`` so the cloud engine stays optional.
+Each engine (local Whisper today) implements ``STTEngine`` and registers under
+its config name; callers use ``engine_for(name)`` and never import a concrete
+engine, so an optional engine stays optional.
 """
 
 from __future__ import annotations
@@ -17,12 +18,29 @@ from notecast.registry import Registry
 
 
 @dataclasses.dataclass(frozen=True)
+class Word:
+    """One recognized word with its timing (from Whisper word timestamps)."""
+
+    start_s: float
+    end_s: float
+    word: str
+
+
+@dataclasses.dataclass(frozen=True)
 class Segment:
-    """A timed piece of recognized speech."""
+    """A timed piece of recognized speech.
+
+    Attributes:
+        start_s: Start time in seconds.
+        end_s: End time in seconds.
+        text: Recognized text.
+        words: Timed words, if the engine produced them (verify needs them).
+    """
 
     start_s: float
     end_s: float
     text: str
+    words: tuple[Word, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -42,19 +60,25 @@ class Transcript:
     model: str
 
 
+DiffOp = Literal["missing", "extra", "changed", "spelling"]
+
+
 @dataclasses.dataclass(frozen=True)
 class WordDiff:
     """One difference between the script and what was heard.
 
     Attributes:
         op: ``missing`` (in script, not heard), ``extra`` (heard, not in
-            script) or ``changed``.
+            script), ``changed``, or ``spelling`` (same words once
+            normalized, e.g. "er-es-a" and "RSA"; not counted as an error).
+        line_no: Script line the difference belongs to, if known.
         script_words: Words on the script side.
         heard_words: Words on the transcript side.
         approx_time_s: Approximate position in the audio, if known.
     """
 
-    op: Literal["missing", "extra", "changed"]
+    op: DiffOp
+    line_no: int | None
     script_words: tuple[str, ...]
     heard_words: tuple[str, ...]
     approx_time_s: float | None
@@ -62,7 +86,13 @@ class WordDiff:
 
 @dataclasses.dataclass(frozen=True)
 class VerifyReport:
-    """Word-level comparison of a script with a transcript of its audio."""
+    """Word-level comparison of a script with a transcript of its audio.
+
+    Attributes:
+        match_pct: Share of script words heard as written (``spelling`` diffs
+            count as matches), 0–100.
+        diffs: Differences in script order.
+    """
 
     match_pct: float
     diffs: tuple[WordDiff, ...]
