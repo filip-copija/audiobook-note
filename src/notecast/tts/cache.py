@@ -113,6 +113,24 @@ class LineCache:
         source.unlink(missing_ok=True)
         return target
 
+    def size_bytes(self) -> int:
+        """Returns the total size of the stored files (0 for an empty or missing cache)."""
+        if not self.root.is_dir():
+            return 0
+        return sum(path.stat().st_size for path in self.root.rglob("*") if path.is_file())
+
+    def clear(self) -> int:
+        """Deletes every stored line; the next render synthesizes them again.
+
+        Returns:
+            The number of bytes freed.
+        """
+        freed = self.size_bytes()
+        if self.root.is_dir():
+            shutil.rmtree(self.root)
+        logger.info("tts cache: cleared %d bytes", freed)
+        return freed
+
     def discard(self, key: str) -> None:
         """Deletes every stored file for ``key``."""
         for path in self._dir(key).glob(f"{key}.*"):

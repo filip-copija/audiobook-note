@@ -95,3 +95,16 @@ def test_failed_copy_leaves_no_temp_file(tmp_path: Path, monkeypatch: pytest.Mon
 
 def test_default_cache_is_under_app_cache_dir() -> None:
     assert LineCache.default().root == AppPaths.from_env().cache_dir / "tts"
+
+
+def test_size_and_clear(tmp_path: Path) -> None:
+    cache = LineCache(tmp_path / "cache")
+    assert (cache.size_bytes(), cache.clear()) == (0, 0)  # missing folder
+    cache.put(cache_key(*BASE), _source(tmp_path, b"12345"))
+    cache.put(cache_key("piper", *BASE[1:]), _source(tmp_path, b"abc", "line.wav"))
+    assert cache.size_bytes() == 8
+    assert cache.clear() == 8
+    assert cache.size_bytes() == 0 and not cache.root.exists()
+    assert cache.path(cache_key(*BASE)) is None
+    cache.put(cache_key(*BASE), _source(tmp_path, b"xy"))  # usable again after a clear
+    assert cache.size_bytes() == 2
