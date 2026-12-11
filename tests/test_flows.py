@@ -381,6 +381,16 @@ def test_two_voice_render_keeps_the_voices_mapping(tmp_path: Path, tts: ToneEngi
     assert entry.render_settings is not None and entry.render_settings["voice"] == ""
 
 
+def test_read_forwards_structured_progress(script: Path, tts: ToneEngine) -> None:
+    ctx = Ctx()
+    flows.read_to_library(script, RenderSettings(), Settings(), ctx, tts_engine=tts)  # type: ignore[arg-type]
+    lines = [d for d in ctx.data if "phase" not in d]
+    total = lines[0]["lines"]
+    assert [d["line"] for d in lines] == list(range(1, total + 1))
+    assert {"phase": "encoding", "line": total, "lines": total, "cached": 0} in ctx.data
+    assert ctx.data[-1] == {"phase": "waveform"}
+
+
 def test_context_without_data_parameter_still_works(script: Path, tts: ToneEngine) -> None:
     reports: list[tuple[float, str | None]] = []
 
