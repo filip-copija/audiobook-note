@@ -13,10 +13,12 @@ import math
 import subprocess
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from types import TracebackType
 from typing import BinaryIO
+
+from notecast.jobs import JobCancelled
 
 FFMPEG = "ffmpeg"
 FFPROBE = "ffprobe"
@@ -34,25 +36,68 @@ MP3_BITRATE = "64k"
 AAC_BITRATE = "64k"
 _PCM_INPUT = ["-f", "s16le", "-ar", str(SAMPLE_RATE), "-ac", "1"]
 _STDERR_TAIL = 800
+# How often a running ffmpeg checks for a cancel, and how long it gets to exit after SIGTERM.
+_CANCEL_POLL_S = 0.1
+_KILL_GRACE_S = 2.0
+
+Cancelled = Callable[[], bool]
 
 
 class AudioError(RuntimeError):
     """ffmpeg or ffprobe failed or is missing."""
 
 
-def _run(argv: Sequence[str]) -> subprocess.CompletedProcess[bytes]:
+def _run(
+    argv: Sequence[str], *, cancelled: Cancelled | None = None, partial: Sequence[Path] = ()
+) -> subprocess.CompletedProcess[bytes]:
+    """Runs a tool to completion, or stops it once ``cancelled()`` turns true.
+
+    Args:
+        argv: Command line, never through a shell.
+        cancelled: Polled while the tool runs; True terminates it.
+        partial: Files the tool writes; deleted after a cancel.
+
+    Raises:
+        AudioError: If the tool is missing or exits with an error.
+        JobCancelled: If ``cancelled()`` turned true first.
+    """
     try:
-        proc = subprocess.run(list(argv), capture_output=True, check=False)
+        proc = subprocess.Popen(list(argv), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except FileNotFoundError as exc:
         raise AudioError(f"{argv[0]} not found; install ffmpeg (e.g. apt install ffmpeg)") from exc
+    with proc:
+        while True:
+            try:
+                # communicate() keeps draining the pipes, so ffmpeg never blocks on a full one.
+                stdout, stderr = proc.communicate(timeout=_CANCEL_POLL_S if cancelled else None)
+                break
+            except subprocess.TimeoutExpired:
+                if cancelled is not None and cancelled():
+                    _stop(proc)
+                    for path in partial:
+                        path.unlink(missing_ok=True)
+                    raise JobCancelled from None
     if proc.returncode != 0:
-        tail = proc.stderr.decode(errors="replace").strip()[-_STDERR_TAIL:]
+        tail = stderr.decode(errors="replace").strip()[-_STDERR_TAIL:]
         raise AudioError(f"{argv[0]} exited with {proc.returncode}: {tail}")
-    return proc
+    return subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
 
 
-def _ffmpeg(*args: str) -> subprocess.CompletedProcess[bytes]:
-    return _run([FFMPEG, "-hide_banner", "-nostdin", "-y", *args])
+def _stop(proc: subprocess.Popen[bytes]) -> None:
+    proc.terminate()
+    try:
+        proc.communicate(timeout=_KILL_GRACE_S)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.communicate()
+
+
+def _ffmpeg(
+    *args: str, cancelled: Cancelled | None = None, partial: Sequence[Path] = ()
+) -> subprocess.CompletedProcess[bytes]:
+    return _run(
+        [FFMPEG, "-hide_banner", "-nostdin", "-y", *args], cancelled=cancelled, partial=partial
+    )
 
 
 def samples_for(seconds: float) -> int:
@@ -169,14 +214,21 @@ def _loudnorm_args(measured: dict[str, str] | None) -> str:
     )
 
 
-def measure_loudness(pcm_path: Path) -> dict[str, str] | None:
+def measure_loudness(
+    pcm_path: Path, *, cancelled: Cancelled | None = None
+) -> dict[str, str] | None:
     """Runs the first loudnorm pass over raw PCM.
+
+    Args:
+        pcm_path: Raw s16le mono PCM at ``SAMPLE_RATE``.
+        cancelled: Polled while ffmpeg runs; True stops it (``JobCancelled``).
 
     Returns:
         loudnorm's JSON stats, or None when the input is silent or the
         stats are not finite (then the audio is encoded without normalizing).
     """
-    proc = _ffmpeg(*_PCM_INPUT, "-i", str(pcm_path), "-af", _loudnorm_args(None), "-f", "null", "-")
+    proc = _ffmpeg(*_PCM_INPUT, "-i", str(pcm_path), "-af", _loudnorm_args(None), "-f", "null", "-",
+                   cancelled=cancelled)  # fmt: skip
     stderr = proc.stderr.decode(errors="replace")
     start, end = stderr.rfind("{"), stderr.rfind("}")
     if start < 0 or end < start:
@@ -198,6 +250,7 @@ def encode(
     title: str,
     chapters: Sequence[tuple[str, float]],
     m4b_path: Path | None = None,
+    cancelled: Cancelled | None = None,
 ) -> None:
     """Normalizes raw PCM (two-pass loudnorm) and writes the MP3 and optional M4B.
 
@@ -210,12 +263,16 @@ def encode(
         title: ID3 title.
         chapters: ``(title, start_s)`` pairs.
         m4b_path: Optional M4B to write.
+        cancelled: Polled while each ffmpeg step runs; True stops it and
+            deletes the partial MP3 and M4B.
 
     Raises:
         AudioError: If ffmpeg fails.
+        JobCancelled: If ``cancelled()`` turned true.
     """
     duration_s = pcm_path.stat().st_size / SAMPLE_WIDTH / SAMPLE_RATE
-    measured = measure_loudness(pcm_path)
+    outputs = [mp3_path] + ([m4b_path] if m4b_path else [])
+    measured = measure_loudness(pcm_path, cancelled=cancelled)
     with tempfile.TemporaryDirectory(prefix="notecast-enc-", dir=mp3_path.parent) as tmp:
         work = Path(tmp)
         meta = work / "meta.txt"
@@ -224,10 +281,11 @@ def encode(
         filters = ["-af", _loudnorm_args(measured)] if measured else []
         # loudnorm resamples to 192 kHz internally; -ar brings it back.
         _ffmpeg(*_PCM_INPUT, "-i", str(pcm_path), *filters, "-ar", str(SAMPLE_RATE),
-                "-c:a", "pcm_s16le", str(normalized))  # fmt: skip
+                "-c:a", "pcm_s16le", str(normalized), cancelled=cancelled)  # fmt: skip
         tags = ["-i", str(meta), "-map", "0:a", "-map_metadata", "1", "-map_chapters", "1"]
         _ffmpeg("-i", str(normalized), *tags, "-c:a", "libmp3lame", "-b:a", MP3_BITRATE,
-                "-id3v2_version", "3", "-write_id3v1", "0", "-f", "mp3", str(mp3_path))  # fmt: skip
+                "-id3v2_version", "3", "-write_id3v1", "0", "-f", "mp3", str(mp3_path),
+                cancelled=cancelled, partial=outputs)  # fmt: skip
         if m4b_path is not None:
             # MP4 chapter tracks always start at 0, which would pull the first mark
             # back to 0; a leading title chapter keeps the real marks in place.
@@ -236,7 +294,7 @@ def encode(
                 m4b_chapters.insert(0, (title, 0.0))
             meta.write_text(ffmetadata(title, m4b_chapters, duration_s), encoding="utf-8")
             _ffmpeg("-i", str(normalized), *tags, "-c:a", "aac", "-b:a", AAC_BITRATE,
-                    "-f", "ipod", str(m4b_path))  # fmt: skip
+                    "-f", "ipod", str(m4b_path), cancelled=cancelled, partial=outputs)  # fmt: skip
 
 
 def duration(path: Path) -> float:
@@ -288,9 +346,9 @@ def extract_audio(src: Path, dst: Path) -> Path:
     return dst
 
 
-def _peak_samples(path: Path) -> array.array[int]:
+def _peak_samples(path: Path, cancelled: Cancelled | None = None) -> array.array[int]:
     proc = _ffmpeg("-v", "error", "-i", str(path), "-f", "s16le", "-ac", "1",
-                   "-ar", str(_PEAKS_RATE), "-")  # fmt: skip
+                   "-ar", str(_PEAKS_RATE), "-", cancelled=cancelled)  # fmt: skip
     samples = array.array("h")
     samples.frombytes(proc.stdout[: len(proc.stdout) - len(proc.stdout) % SAMPLE_WIDTH])
     if sys.byteorder == "big":
@@ -329,16 +387,28 @@ def peaks(path: Path, buckets: int = PEAK_BUCKETS) -> list[float]:
     return _bucket_peaks(_peak_samples(path), buckets)
 
 
-def write_peaks(audio_path: Path, out_path: Path, buckets: int = PEAK_BUCKETS) -> Path:
+def write_peaks(
+    audio_path: Path,
+    out_path: Path,
+    buckets: int = PEAK_BUCKETS,
+    *,
+    cancelled: Cancelled | None = None,
+) -> Path:
     """Writes ``peaks.json``: ``{"version", "buckets", "duration_s", "peaks"}``.
 
     The duration comes from the decoded samples, not the container, so it
     matches the rendered length without the MP3 encoder delay.
 
+    Args:
+        audio_path: Any audio file.
+        out_path: JSON file to write (only after the decode finished).
+        buckets: Number of peak values.
+        cancelled: Polled while ffmpeg decodes; True stops it (``JobCancelled``).
+
     Returns:
         ``out_path``.
     """
-    samples = _peak_samples(audio_path)
+    samples = _peak_samples(audio_path, cancelled)
     data = {
         "version": PEAKS_FORMAT_VERSION,
         "buckets": buckets,
