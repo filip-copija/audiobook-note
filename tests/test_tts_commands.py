@@ -6,7 +6,13 @@ from pathlib import Path
 
 import pytest
 
+from notecast import config, flows, sync
 from notecast.cli import build_parser, main
+from notecast.config import Settings, SyncSettings
+from notecast.jobs import JobContext
+from notecast.library import Entry, Library
+from notecast.script_parser import parse_file
+from notecast.stt.base import Segment, STTEngine, Transcript, Word
 from notecast.tts import pipeline, voices
 from notecast.tts.base import TTSEngine
 from notecast.tts.errors import SynthesisError
@@ -45,6 +51,24 @@ class ToneEngine(TTSEngine):
         return True
 
 
+class EchoSTT(STTEngine):
+    """Hears the script's words, with ``swap`` applied."""
+
+    name = "fake"
+
+    def __init__(self, script: Path, swap: dict[str, str] | None = None) -> None:
+        self.script, self.swap = script, swap or {}
+
+    def transcribe(self, path: Path, language: str, ctx: JobContext) -> Transcript:
+        text = " ".join(u.text for u in parse_file(self.script).utterances)
+        heard = [self.swap.get(w, w) for w in text.split()]
+        words = tuple(Word(float(i), i + 0.5, w) for i, w in enumerate(heard))
+        return Transcript((Segment(0.0, 9.0, " ".join(heard), words),), language, "whisper", "f")
+
+    def available(self) -> bool:
+        return True
+
+
 @pytest.fixture
 def engine(monkeypatch: pytest.MonkeyPatch) -> type[ToneEngine]:
     ToneEngine.sent = []
@@ -64,27 +88,36 @@ def test_read_help_lists_options(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit):
         build_parser().parse_args(["read", "--help"])
     out = capsys.readouterr().out
-    for option in ("FILE", "--engine", "--voice", "--rate", "--out", "--m4b"):
+    for option in ("FILE", "--engine", "--voice", "--rate", "--out", "--m4b", "--verify"):
         assert option in out
 
 
-def test_read_writes_mp3_and_summary(
+def test_read_adds_a_library_entry(
     engine: type[ToneEngine], script: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert main(["read", str(script), "--rate", "-10"]) == 0
     out = capsys.readouterr().out
-    assert script.with_suffix(".mp3").exists()
-    assert script.with_name("skrypt.peaks.json").exists()
+    [entry] = Library.open().entries()
+    assert out.splitlines()[0] == f"entry:     {entry.id}"
     assert "engine:    edge" in out
     assert "voice:     pl-PL-MarekNeural" in out
     assert "lines:     0 cached, 2 synthesized" in out
     assert "chapters:  1" in out
-    assert f"output:    {script.with_suffix('.mp3')}" in out
+    assert f"audio:     {entry.audio_path}" in out
+    assert "match:" not in out and "upload" not in out
+    assert not script.with_suffix(".mp3").exists()
+    assert not script.with_name("skrypt.peaks.json").exists()
+    assert (entry.title, entry.render_settings["rate_pct"]) == ("Test CLI", -10)  # type: ignore[index]
     assert [t for t, _, _ in engine.sent] == ["Pierwsza linia.", "Druga linia."]
     assert {r for _, _, r in engine.sent} == {-10}
 
     assert main(["read", str(script), "--rate", "-10"]) == 0
     assert "lines:     2 cached, 0 synthesized" in capsys.readouterr().out
+    assert len(Library.open().entries()) == 2
+
+    assert main(["library", "list"]) == 0
+    listed = capsys.readouterr().out.splitlines()
+    assert len(listed) == 2 and all("Test CLI" in line and " tts " in line for line in listed)
 
 
 def test_read_options(
@@ -92,18 +125,60 @@ def test_read_options(
 ) -> None:
     out = tmp_path / "wyniki" / "a.mp3"
     assert (
-        main(["read", str(script), "--voice", "pl-PL-MarekNeural", "--out", str(out), "--m4b"]) == 0
+        main(["read", str(script), "--voice", "pl-PL-ZofiaNeural", "--out", str(out), "--m4b"]) == 0
     )
-    assert out.exists() and out.with_suffix(".m4b").exists()
-    assert {v for _, v, _ in engine.sent} == {"pl-PL-MarekNeural"}
-    assert "m4b:" in capsys.readouterr().out
+    [entry] = Library.open().entries()
+    assert out.read_bytes() == entry.audio_path.read_bytes()
+    assert out.with_suffix(".m4b").read_bytes() == (entry.dir / "audio.m4b").read_bytes()
+    assert {v for _, v, _ in engine.sent} == {"pl-PL-ZofiaNeural"}
+    printed = capsys.readouterr().out
+    assert f"m4b:       {entry.dir / 'audio.m4b'}" in printed
+    assert f"copy:      {out}\ncopy:      {out.with_suffix('.m4b')}" in printed
+
+
+def test_read_verify_prints_the_match(
+    engine: type[ToneEngine],
+    script: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    stt = EchoSTT(script, {"Druga": "Drugi"})
+    monkeypatch.setattr(flows, "default_stt", lambda settings, paths=None: stt)
+    assert main(["read", str(script), "--verify"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    [entry] = Library.open().entries()
+    assert out[-2:] == [
+        "match: 75.0 %",
+        "linia 6 [0:02] inne słowo: skrypt „Druga”, słychać „Drugi”",
+    ]
+    assert entry.verify_match_pct == 75.0
+    assert (entry.dir / "verify.json").exists()
+
+
+def test_read_uploads_automatically(
+    engine: type[ToneEngine],
+    script: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def fake_upload(entry: Entry, remote: str, path: str, ctx: object, **kwargs: object):
+        return sync.SyncResult(entry.id, f"{remote}:{path}/{entry.id}", transferred=4)
+
+    monkeypatch.setattr(sync, "upload", fake_upload)
+    config.save(Settings(sync=SyncSettings(remote="chmura", path="nc", auto=True)))
+    assert main(["read", str(script)]) == 0
+    [entry] = Library.open().entries()
+    assert entry.sync_status == "synced"
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        f"uploaded to chmura:nc/{entry.id} (4 files copied)"
+    )
 
 
 def test_read_script_error(script: Path, capsys: pytest.CaptureFixture[str]) -> None:
     script.write_text("# TYTUL: T\nX: zła linia\n", encoding="utf-8")
     assert main(["read", str(script)]) == 1
     assert "linia 2:" in capsys.readouterr().err
-    assert not script.with_suffix(".mp3").exists()
+    assert Library.open().entries() == []
 
 
 def test_read_missing_file(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -118,7 +193,7 @@ def test_read_engine_failure(
     assert main(["read", str(script)]) == 1
     err = capsys.readouterr().err
     assert "SynthesisError: offline" in err and "resume" in err
-    assert not script.with_suffix(".mp3").exists()
+    assert Library.open().entries() == []
 
 
 def test_voices_lists_catalogue(capsys: pytest.CaptureFixture[str]) -> None:

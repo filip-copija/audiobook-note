@@ -1,23 +1,30 @@
 """CLI subcommands ``read`` and ``voices``.
 
-Engines and the pipeline are imported inside the handlers, so other
-subcommands do not pay for loading edge-tts or Piper.
+``read`` saves its recording as a library entry through ``flows``; nothing is
+written next to the script unless ``--out`` asks for a copy. Engines, the
+pipeline and the flows are imported inside the handlers, so other subcommands
+do not pay for loading edge-tts or Piper.
 """
 
 from __future__ import annotations
 
 import argparse
+import shutil
 import sys
 import time
 from pathlib import Path
-from typing import Any, TextIO
+from typing import TYPE_CHECKING, Any, TextIO
 
 from notecast import config
 from notecast.script_parser import ScriptError, parse_file
 
+if TYPE_CHECKING:
+    from notecast.tts.base import RenderResult
+
 ENGINE_CHOICES = ("auto", "edge", "piper")
 _POLL_S = 0.2
 _EXIT_INTERRUPTED = 130
+_CANCELLED_VERIFY = "a recording finished before the check stays in the library, unverified"
 
 
 def register(subparsers: Any) -> None:
@@ -26,13 +33,20 @@ def register(subparsers: Any) -> None:
     Args:
         subparsers: The object returned by ``ArgumentParser.add_subparsers``.
     """
-    read = subparsers.add_parser("read", help="read a script aloud into an MP3 with chapters")
+    read = subparsers.add_parser(
+        "read", help="read a script aloud into a library entry (MP3 with chapters)"
+    )
     read.add_argument("file", type=Path, metavar="FILE", help="script in format v1 (.txt)")
     read.add_argument("--engine", choices=ENGINE_CHOICES, help="TTS engine (default: settings)")
     read.add_argument("--voice", help="engine voice id; overrides the GLOSY mapping")
     read.add_argument("--rate", type=int, metavar="PCT", help="speed change in percent, e.g. -10")
-    read.add_argument("--out", type=Path, metavar="MP3", help="output MP3 (default: FILE.mp3)")
-    read.add_argument("--m4b", action="store_true", default=None, help="also write an M4B")
+    read.add_argument(
+        "--out", type=Path, metavar="MP3", help="also copy the MP3 (and the M4B next to it) here"
+    )
+    read.add_argument("--m4b", action="store_true", default=None, help="also make an M4B")
+    read.add_argument(
+        "--verify", action="store_true", help="transcribe the result and compare it with the script"
+    )
     read.set_defaults(handler=run_read)
 
     voices = subparsers.add_parser("voices", help="list voices; optionally write samples")
@@ -62,13 +76,14 @@ def _progress(stream: TextIO, fraction: float, message: str) -> None:
 
 
 def run_read(args: argparse.Namespace) -> int:
-    """Handles ``notecast read``; returns the exit code."""
+    """Handles ``notecast read``: renders into a new library entry; returns the exit code."""
+    from notecast import flows
     from notecast.jobs import JobManager, JobStatus
+    from notecast.stt import commands as stt_commands
     from notecast.tts import pipeline
-    from notecast.tts.base import RenderResult
 
     try:
-        script = parse_file(args.file)
+        parse_file(args.file)  # Fail fast with every script issue, before starting a job.
         settings = config.load()
     except (ScriptError, config.ConfigError) as exc:
         print(f"{args.file}: {exc}", file=sys.stderr)
@@ -80,12 +95,11 @@ def run_read(args: argparse.Namespace) -> int:
     render_settings = pipeline.render_settings(
         settings.tts, engine=args.engine, voice=args.voice, rate_pct=args.rate, m4b=args.m4b
     )
-    out_path: Path = args.out or args.file.with_suffix(".mp3")
     manager = JobManager()
     job_id = manager.submit(
-        "tts",
-        lambda ctx: pipeline.render(
-            script, render_settings, ctx, out_path=out_path, tts=settings.tts
+        "read",
+        lambda ctx: flows.read_to_library(
+            args.file, render_settings, settings, ctx, verify=args.verify
         ),
     )
     try:
@@ -98,7 +112,8 @@ def run_read(args: argparse.Namespace) -> int:
     except KeyboardInterrupt:
         manager.cancel(job_id)
         manager.wait(job_id)
-        print("\ncancelled; nothing written", file=sys.stderr)
+        print(f"\ncancelled; {_CANCELLED_VERIFY if args.verify else 'nothing written'}",
+              file=sys.stderr)  # fmt: skip
         return _EXIT_INTERRUPTED
     finally:
         manager.shutdown()
@@ -109,21 +124,38 @@ def run_read(args: argparse.Namespace) -> int:
         print(f"error: {job.error or job.status.value}", file=sys.stderr)
         print("finished lines are cached; run the same command again to resume", file=sys.stderr)
         return 1
-    result: RenderResult = job.result
+    outcome: flows.ReadOutcome = job.result
+    result, entry = outcome.render, outcome.entry
     rows = [
+        ("entry", entry.id),
         ("engine", result.engine),
         ("voice", result.voice),
         ("lines", f"{result.cached_lines} cached, {result.synthesized_lines} synthesized"),
         ("duration", _format_duration(result.duration_s)),
         ("chapters", str(len(result.chapters))),
-        ("output", str(result.mp3_path)),
+        ("audio", str(result.mp3_path)),
     ]
     if result.m4b_path:
         rows.append(("m4b", str(result.m4b_path)))
-    rows.append(("peaks", str(result.peaks_path)))
+    if args.out:
+        rows += [("copy", str(path)) for path in _copy_out(result, args.out)]
     for label, value in rows:
         print(f"{label + ':':<10} {value}")
+    if outcome.report is not None:
+        print(stt_commands.format_report(outcome.report))
+    stt_commands.report_upload(outcome.upload)
     return 0
+
+
+def _copy_out(result: RenderResult, out: Path) -> list[Path]:
+    """Copies the entry's MP3 (and M4B, next to it) to ``out``; returns the written files."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    copies = [(result.mp3_path, out)]
+    if result.m4b_path:
+        copies.append((result.m4b_path, out.with_suffix(".m4b")))
+    for source, target in copies:
+        shutil.copy2(source, target)
+    return [target for _, target in copies]
 
 
 def run_voices(args: argparse.Namespace) -> int:
