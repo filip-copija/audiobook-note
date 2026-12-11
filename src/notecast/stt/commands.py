@@ -7,6 +7,7 @@ import dataclasses
 import json
 import logging
 import sys
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TextIO
@@ -91,11 +92,16 @@ def run_transcribe(args: argparse.Namespace) -> int:
     duration = probe_duration(source)
     if duration is None:
         duration = transcript.segments[-1].end_s if transcript.segments else 0.0
-    with Library.open(settings) as library:
+    with Library.open(settings) as library, tempfile.TemporaryDirectory() as tmp:
+        try:
+            stored = _entry_audio(source, Path(tmp))
+        except AudioError as exc:
+            print(f"error: cannot extract the audio track: {exc}", file=sys.stderr)
+            return EXIT_ERROR
         entry = library.add_entry(
             "transcript",
             source.name,
-            source,
+            stored,
             duration_s=duration,
             engine=transcript.engine,
             source_path=source.resolve(),
@@ -108,6 +114,24 @@ def run_transcribe(args: argparse.Namespace) -> int:
         )
         report_upload(sync.auto_upload(library, entry.id, settings.sync))
     return 0
+
+
+def _entry_audio(source: Path, work: Path) -> Path:
+    """Returns the file a transcript entry stores: the input, or only its audio for a video.
+
+    A video would cost disk and upload size for nothing; the player needs only
+    the sound. A file ffprobe cannot read is stored as it is.
+
+    Raises:
+        AudioError: If a video's audio track cannot be extracted.
+    """
+    try:
+        video = audio.has_video(source)
+    except AudioError:
+        return source
+    if not video:
+        return source
+    return audio.extract_audio(source, work / f"{source.stem}.mp3")
 
 
 def report_upload(result: sync.SyncResult | None) -> None:

@@ -253,6 +253,41 @@ def duration(path: Path) -> float:
         raise AudioError(f"{path.name}: ffprobe reported no duration") from exc
 
 
+def has_video(path: Path) -> bool:
+    """Returns whether a media file has a video stream (attached cover pictures do not count).
+
+    Raises:
+        AudioError: If ffprobe fails, e.g. on a file it cannot read.
+    """
+    proc = _run([FFPROBE, "-v", "error", "-select_streams", "v",
+                 "-show_entries", "stream=index:stream_disposition=attached_pic",
+                 "-of", "json", str(path)])  # fmt: skip
+    try:
+        streams = json.loads(proc.stdout.decode(errors="replace")).get("streams", [])
+    except json.JSONDecodeError as exc:
+        raise AudioError(f"{path.name}: ffprobe output is not JSON") from exc
+    return any(not stream.get("disposition", {}).get("attached_pic") for stream in streams)
+
+
+def extract_audio(src: Path, dst: Path) -> Path:
+    """Writes the first audio track of ``src`` as an MP3 (mono, the TTS bitrate), without video.
+
+    Args:
+        src: Any media file with an audio track.
+        dst: MP3 to write; overwritten if it exists.
+
+    Returns:
+        ``dst``.
+
+    Raises:
+        AudioError: If ffmpeg fails or ``src`` has no audio track.
+    """
+    _ffmpeg("-v", "error", "-i", str(src), "-map", "0:a:0", "-vn", "-sn", "-dn",
+            "-ac", "1", "-ar", str(SAMPLE_RATE), "-c:a", "libmp3lame", "-b:a", MP3_BITRATE,
+            "-f", "mp3", str(dst))  # fmt: skip
+    return dst
+
+
 def _peak_samples(path: Path) -> array.array[int]:
     proc = _ffmpeg("-v", "error", "-i", str(path), "-f", "s16le", "-ac", "1",
                    "-ar", str(_PEAKS_RATE), "-")  # fmt: skip

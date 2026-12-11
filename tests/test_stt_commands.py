@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from notecast import config, sync
+from notecast.audio import has_video
 from notecast.cli import main
 from notecast.config import Settings, SyncSettings
 from notecast.jobs import JobCancelled, JobContext
@@ -240,3 +241,29 @@ def test_probe_duration(tmp_path: Path) -> None:
     )
     assert commands.probe_duration(wav) == pytest.approx(1.5, abs=0.05)
     assert commands.probe_duration(tmp_path / "missing.wav") is None
+
+
+def test_transcribe_video_stores_only_the_audio(
+    engine: FakeEngine, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
+        pytest.skip("ffmpeg/ffprobe not on PATH")
+    video = tmp_path / "film" / "wykład.mkv"
+    video.parent.mkdir()
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=d=2:s=320x240:r=25",
+         "-f", "lavfi", "-i", "sine=d=2", "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+         "-c:a", "aac", str(video)],
+        check=True,
+    )  # fmt: skip
+    assert main(["transcribe", str(video)]) == 0
+    [entry] = Library.open().entries()
+    assert entry.audio_file == "audio.mp3"
+    assert has_video(entry.audio_path) is False
+    assert entry.audio_path.stat().st_size < video.stat().st_size
+    assert entry.duration_s == pytest.approx(2.0, abs=0.2)
+    assert sorted(p.name for p in entry.dir.iterdir()) == [
+        "audio.mp3", "meta.json", "transcript.md", "transcript.srt", "transcript.txt",
+    ]  # fmt: skip
+    assert video.exists()  # the input stays in place
+    assert engine.calls == [(video, "pl")]
