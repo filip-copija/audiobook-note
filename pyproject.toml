@@ -28,7 +28,7 @@ piper = ["piper-tts"]
 whisper = ["faster-whisper"]
 gpu = ["nvidia-cublas-cu12", "nvidia-cudnn-cu12==9.*"]
 gui = ["pywebview"]
-dev = ["pytest", "ruff", "mypy"]
+dev = ["pytest", "ruff", "mypy", "numpy"]  # numpy: types for the Whisper audio path
 
 [project.scripts]
 notecast = "notecast.cli:main"
