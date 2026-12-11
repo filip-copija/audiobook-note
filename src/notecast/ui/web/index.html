@@ -56,7 +56,7 @@
     <div class="rail pywebview-drag-region">
       <span class="wordmark pywebview-drag-region">Notecast</span>
       <div class="winbtns">
-        <button type="button" class="winbtn" data-action="mini" data-i18n-aria="win.mini" data-i18n-title="win.mini" hidden><svg class="ic" aria-hidden="true"><use href="#i-minus"/></svg></button>
+        <button type="button" class="winbtn" data-action="mini" data-i18n-aria="win.mini" data-i18n-title="win.mini"><svg class="ic" aria-hidden="true"><use href="#i-minus"/></svg></button>
         <button type="button" class="winbtn" data-action="close" data-i18n-aria="win.close" data-i18n-title="win.close"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button>
       </div>
     </div>
@@ -117,7 +117,7 @@
           <div class="screen__actions">
             <button type="button" class="btn btn--small" id="pl-text-btn" data-action="toggle-text" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-text"/></svg><span data-i18n="pl.text"></span></button>
             <button type="button" class="btn btn--small" id="pl-verify-btn" data-action="verify" hidden><svg class="ic" aria-hidden="true"><use href="#i-check-circle"/></svg><span data-i18n="pl.verify"></span></button>
-            <div class="menu-wrap" hidden>
+            <div class="menu-wrap">
               <button type="button" class="btn btn--small btn--icon" id="pl-more" data-action="more" aria-haspopup="menu" aria-expanded="false" data-i18n-aria="pl.more"><svg class="ic" aria-hidden="true"><use href="#i-more"/></svg></button>
               <ul class="menu" id="pl-menu" role="menu" hidden>
                 <li role="none"><button type="button" role="menuitem" data-action="rename"><svg class="ic" aria-hidden="true"><use href="#i-edit"/></svg><span data-i18n="pl.rename"></span></button></li>
@@ -225,7 +225,6 @@
             <h2 data-i18n="vf.fixedTitle"></h2>
             <p id="vf-fixed-text"></p>
             <div class="fixed-card__actions">
-              <button type="button" class="btn" data-action="play-new"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg><span data-i18n="vf.playNew"></span></button>
               <button type="button" class="btn btn--primary" data-action="replace"><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg><span data-i18n="vf.replace"></span></button>
               <button type="button" class="btn btn--ghost" data-action="keep-old" data-i18n="vf.keepOld"></button>
             </div>
@@ -233,6 +232,7 @@
         </div>
         <footer class="screen__foot" data-when-vf="result">
           <span class="grow" data-i18n="vf.footHint"></span>
+          <button type="button" class="btn btn--ghost btn--small" data-action="vf-again"><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg><span data-i18n="vf.again"></span></button>
           <button type="button" class="btn btn--primary" id="vf-fix" data-action="fix"></button>
         </footer>
         <footer class="screen__foot" data-when-vf="running fixing">
@@ -245,7 +245,7 @@
         <header class="screen__head">
           <div class="screen__text">
             <h1 class="screen__title" id="tr-title" data-i18n="tr.title"></h1>
-            <p class="screen__sub soon" data-i18n="soon"></p>
+            <p class="screen__sub" id="tr-sub"></p>
           </div>
           <div class="screen__actions" data-when-tr="result">
             <div class="zoom" data-zoom="tr-segments">
@@ -315,7 +315,7 @@
       <!-- ============================================================ Settings -->
       <section class="screen" id="scr-settings" data-screen="settings" aria-labelledby="set-title" hidden>
         <header class="screen__head">
-          <div class="screen__text"><h1 class="screen__title" id="set-title" data-i18n="set.title"></h1><p class="screen__sub soon" data-i18n="soon"></p></div>
+          <div class="screen__text"><h1 class="screen__title" id="set-title" data-i18n="set.title"></h1></div>
         </header>
         <div class="tabs" role="tablist" data-i18n-aria="set.title">
           <button type="button" class="tab" role="tab" id="tab-general" aria-controls="panel-general" data-tab="general" data-i18n="set.tab.general"></button>
@@ -332,12 +332,12 @@
                 <p class="row__hint" data-i18n="set.gen.folderHint"></p></div></div>
             <div class="row"><span class="row__label" id="lbl-close" data-i18n="set.gen.close"></span>
               <div class="row__control" role="radiogroup" aria-labelledby="lbl-close">
-                <label class="check"><input type="radio" name="close" checked><span data-i18n="set.gen.closeTray"></span></label>
-                <label class="check"><input type="radio" name="close"><span data-i18n="set.gen.closeQuit"></span></label></div></div>
+                <label class="check"><input type="radio" name="close" id="set-close-tray" value="tray" checked><span data-i18n="set.gen.closeTray"></span></label>
+                <label class="check"><input type="radio" name="close" id="set-close-quit" value="quit"><span data-i18n="set.gen.closeQuit"></span></label></div></div>
             <div class="row"><span class="row__label" data-i18n="set.gen.mini"></span>
-              <div class="row__control"><label class="check"><input type="checkbox" checked><span data-i18n="set.gen.miniTop"></span></label></div></div>
+              <div class="row__control"><label class="check"><input type="checkbox" id="set-mini-top" checked><span data-i18n="set.gen.miniTop"></span></label></div></div>
             <div class="row"><span class="row__label" data-i18n="set.gen.start"></span>
-              <div class="row__control"><label class="check"><input type="checkbox"><span data-i18n="set.gen.autostart"></span></label></div></div>
+              <div class="row__control"><label class="check"><input type="checkbox" id="set-autostart"><span data-i18n="set.gen.autostart"></span></label></div></div>
           </div>
 
           <div class="form" role="tabpanel" id="panel-tts" aria-labelledby="tab-tts">
@@ -349,6 +349,8 @@
                   <button type="button" data-val="piper" aria-pressed="false">Piper</button>
                 </div>
                 <p class="row__hint" data-i18n="set.tts.engineHint"></p></div></div>
+            <div class="row"><label for="set-voice-l" data-i18n="set.tts.lector"></label>
+              <div class="row__control"><select class="field" id="set-voice-l"></select><button type="button" class="btn btn--small" data-action="sample" data-voice="l"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg><span data-i18n="set.tts.sample"></span></button></div></div>
             <div class="row"><label for="set-voice-f" data-i18n="set.tts.female"></label>
               <div class="row__control"><select class="field" id="set-voice-f"></select><button type="button" class="btn btn--small" data-action="sample" data-voice="f"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg><span data-i18n="set.tts.sample"></span></button></div></div>
             <div class="row"><label for="set-voice-m" data-i18n="set.tts.male"></label>
@@ -360,7 +362,8 @@
             <div class="row"><label for="set-pause-c" data-i18n="set.tts.pauseChap"></label>
               <div class="row__control"><input type="range" id="set-pause-c" min="0" max="5" step="0.5" value="1.5" data-out="sec"><output class="row__value" for="set-pause-c"></output></div></div>
             <div class="row"><span class="row__label" data-i18n="set.tts.m4b"></span>
-              <div class="row__control"><label class="check"><input type="checkbox"><span data-i18n="set.tts.m4bLabel"></span></label></div></div>
+              <div class="row__control"><label class="check"><input type="checkbox" id="set-m4b"><span data-i18n="set.tts.m4bLabel"></span></label></div></div>
+            <audio id="sample-audio" preload="none"></audio>
           </div>
 
           <div class="form" role="tabpanel" id="panel-stt" aria-labelledby="tab-stt">
@@ -369,8 +372,8 @@
                 <p class="row__hint" data-i18n="set.stt.modelHint"></p></div></div>
             <div class="row"><span class="row__label" id="lbl-dev" data-i18n="tr.device"></span>
               <div class="row__control">
-                <div class="seg" role="group" aria-labelledby="lbl-dev"><button type="button" aria-pressed="true">GPU</button><button type="button" aria-pressed="false">CPU</button></div>
-                <span class="screen__sub" data-i18n="set.stt.cuda"></span></div></div>
+                <div class="seg" role="group" aria-labelledby="lbl-dev" id="set-device"><button type="button" data-val="gpu" aria-pressed="true">GPU</button><button type="button" data-val="cpu" aria-pressed="false">CPU</button></div>
+                <span class="screen__sub" id="set-cuda"></span></div></div>
             <div class="row"><label for="set-lang" data-i18n="tr.lang"></label>
               <div class="row__control"><select class="field" id="set-lang"><option value="pl" selected data-i18n="lang.pl"></option><option value="en" data-i18n="lang.en"></option><option value="auto" data-i18n="lang.auto"></option></select></div></div>
             <p class="local-note" style="margin-top:8px"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg><span data-i18n="tr.local"></span></p>
@@ -380,17 +383,24 @@
             <div class="row"><label for="set-remote" data-i18n="set.cloud.remote"></label>
               <div class="row__control">
                 <select class="field" id="set-remote"><option value="" data-i18n="set.cloud.none"></option></select>
-                <input class="field" id="set-remote-path" value="Notecast" data-i18n-aria="set.cloud.path" style="width:140px">
+                <input class="field" id="set-remote-path" data-i18n-aria="set.cloud.path" style="width:140px">
                 <p class="row__hint" data-i18n="set.cloud.remoteHint"></p></div></div>
             <div class="row"><span class="row__label" data-i18n="set.cloud.auto"></span>
-              <div class="row__control"><label class="check"><input type="checkbox" checked><span data-i18n="set.cloud.autoLabel"></span></label></div></div>
+              <div class="row__control"><label class="check"><input type="checkbox" id="set-cloud-auto"><span data-i18n="set.cloud.autoLabel"></span></label></div></div>
             <div class="row"><span class="row__label" data-i18n="set.cloud.status"></span>
               <div class="row__control"><span id="set-cloud-status"></span><button type="button" class="btn btn--small" data-action="sync-now"><svg class="ic" aria-hidden="true"><use href="#i-cloud-up"/></svg><span data-i18n="set.cloud.now"></span></button></div></div>
           </div>
 
           <div role="tabpanel" id="panel-doctor" aria-labelledby="tab-doctor">
-            <ul class="checks" id="doctor"></ul>
+            <ul class="checks" id="doctor" aria-busy="false"></ul>
             <pre class="raw" id="doctor-raw" hidden></pre>
+            <div class="form doc-extra">
+              <div class="row"><span class="row__label" data-i18n="set.doc.cache"></span>
+                <div class="row__control"><span id="set-cache-size"></span><button type="button" class="btn btn--small" data-action="cache-clear"><svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg><span data-i18n="set.doc.cacheClear"></span></button>
+                  <p class="row__hint" data-i18n="set.doc.cacheHint"></p></div></div>
+              <div class="row"><span class="row__label" data-i18n="set.doc.log"></span>
+                <div class="row__control"><button type="button" class="btn btn--small" data-action="open-log"><svg class="ic" aria-hidden="true"><use href="#i-file"/></svg><span data-i18n="set.doc.openLog"></span></button></div></div>
+            </div>
           </div>
         </div>
         <footer class="screen__foot" data-when-tab="doctor">

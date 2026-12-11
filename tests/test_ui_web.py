@@ -60,7 +60,7 @@ def _emitted_params(tmp_path: Path) -> dict[str, set[str]]:
 
 def test_i18n_is_json_after_the_assignment() -> None:
     strings = _i18n()
-    assert strings["app.name"] == "Notecast" and strings["soon"]
+    assert strings["app.name"] == "Notecast" and "soon" not in strings
     assert not [key for key in strings if key.startswith("mock")]
 
 
@@ -179,3 +179,73 @@ def test_waveform_is_a_canvas_and_audio_allows_the_analyser() -> None:
     assert '<canvas id="wave-canvas"' in page
     assert re.search(r'<audio id="audio" crossorigin="anonymous"', page)
     assert "prefers-reduced-motion" in (WEB / "js" / "app.js").read_text(encoding="utf-8")
+
+
+def _script() -> str:
+    return (WEB / "js" / "app.js").read_text(encoding="utf-8")
+
+
+def _block(script: str, name: str) -> str:
+    start = script.index(f"const {name} = {{")
+    return script[start : script.index("\n  };", start)]
+
+
+def test_every_action_and_field_has_a_handler() -> None:
+    page = (WEB / "index.html").read_text(encoding="utf-8")
+    script = _script()
+    actions = _block(script, "ACTIONS")
+    for action in set(re.findall(r'data-action="([\w-]+)"', page)):
+        assert re.search(rf"(^|\s)'?{re.escape(action)}'?:", actions, re.M), action
+    ids = set(_page().ids)
+    for name in ("FIELDS", "SEGMENTS"):
+        keys = re.findall(r"^\s+'([\w-]+)':", _block(script, name), re.M)
+        assert keys and set(keys) <= ids, name
+
+
+def test_every_string_the_script_names_exists() -> None:
+    strings = _i18n()
+    script = _script()
+    for key in re.findall(r"\bt\('([\w.-]+)'", script):
+        assert key in strings, key
+    for base in re.findall(r"\bplural\('([\w.-]+)'", script):
+        assert {f"{base}.{form}" for form in ("one", "few", "many")} <= set(strings), base
+
+
+def test_every_diagnostics_check_has_a_polish_label() -> None:
+    source = (WEB.parents[1] / "doctor.py").read_text(encoding="utf-8")
+    names = set(re.findall(r'Check\(\s*"([\w -]+)"', source)) | {"ffmpeg", "ffprobe"}
+    strings = _i18n()
+    for name in names:
+        key = f"doc.{name.replace(' ', '_')}"
+        assert {key, f"{key}.ok", f"{key}.bad"} <= set(strings), name
+
+
+def test_later_views_are_live() -> None:
+    script = _script()
+    page = (WEB / "index.html").read_text(encoding="utf-8")
+    assert "freezeLaterViews" not in script and 'data-i18n="soon"' not in page
+    # The mini radio button and the row menu are shown; Ctrl+M opens the mini radio.
+    assert re.search(r'class="winbtn" data-action="mini"(?![^>]*hidden)', page)
+    assert '<div class="menu-wrap">' in page
+    assert "e.key.toLowerCase() === 'm'" in script
+
+
+def test_mini_radio_page() -> None:
+    parser = _Refs()
+    page = (WEB / "mini.html").read_text(encoding="utf-8")
+    parser.feed(page)
+    assert {"css/mini.css", "js/mini.js", "js/i18n.js"} <= set(parser.refs)
+    for ref in parser.refs:
+        assert (WEB / ref).is_file(), ref
+    script = (WEB / "js" / "mini.js").read_text(encoding="utf-8")
+    used = set(re.findall(r"\$\('([\w-]+)'\)", script))
+    assert used and used <= set(parser.ids)
+    assert set(parser.text) <= {"Notecast mini"}  # the <title> only; the rest comes from i18n
+    strings = _i18n()
+    keys = re.findall(r"\bt\('([\w.-]+)'", script) + re.findall(r'data-i18n-\w+="([\w.]+)"', page)
+    assert keys and set(keys) <= set(strings)
+    # Drag only by the wood and plain text, never by a control; the wave is a canvas.
+    dragged = re.findall(r'class="([^"]*pywebview-drag-region[^"]*)"', page)
+    assert dragged and not [c for c in dragged if {"knob", "winbtn", "btn"} & set(c.split())]
+    assert '<canvas id="mini-wave-canvas"' in page and "<svg id=" not in page
+    assert "now_playing" in script and "player_command" in script and "<audio" not in page

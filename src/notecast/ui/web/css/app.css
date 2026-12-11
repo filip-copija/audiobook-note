@@ -1281,10 +1281,10 @@ select.field optgroup { background: #241b14; }
 /* Framed fallback (no compositor, or a Wayland session where a frameless window cannot move):
    the system title bar closes and moves the window, so the page fills it with the wood edge. */
 body.is-framed { background: var(--wood-edge); }
-body.is-framed .winbtns { display: none; }
+/* The framed window has its own close button in the title bar; the mini radio button stays. */
+body.is-framed .winbtn[data-action="close"] { display: none; }
 
-/* Views that arrive in the next version: visible, but their controls are inert. */
-.soon { color: var(--amber); }
+/* Controls that cannot be used right now (no GPU, a job running). */
 .screen :disabled { cursor: not-allowed; opacity: 0.55; }
 .screen :disabled:hover { filter: none; }
 

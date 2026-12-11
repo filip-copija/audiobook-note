@@ -1,0 +1,101 @@
+/* Mini radio: a small always-on-top window that shows the app is alive. Reuses app.css parts. */
+
+.mini {
+  position: relative;
+  width: 320px;
+  height: 118px;
+  margin: 4px auto 0;
+  user-select: none;
+}
+
+.mini__cab {
+  position: absolute;
+  inset: 0 0 12px;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  column-gap: 8px;
+  align-items: center;
+  padding: 10px 16px 10px 8px;
+  border-radius: 48px 48px 24px 24px / 34px 34px 20px 20px;
+  background: url(../img/wood.svg) -120px -60px / 900px 640px, var(--wood);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 236, 205, 0.3),
+    inset 0 -6px 10px rgba(0, 0, 0, 0.6),
+    inset 8px 0 12px rgba(0, 0, 0, 0.4),
+    inset -8px 0 12px rgba(0, 0, 0, 0.4),
+    0 0 0 1px var(--wood-edge),
+    0 10px 14px -8px rgba(0, 0, 0, 0.75);
+}
+
+.mini__cab::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(112deg, transparent 18%, rgba(255, 238, 214, 0.1) 25%, transparent 32%);
+  pointer-events: none;
+}
+
+/* Knob, scaled down from the main window. */
+.mini__knobwrap { width: 60px; height: 60px; justify-self: center; }
+
+.mini__knob { width: 52px; height: 52px; }
+.mini__knob::before { inset: 9px; }
+.mini__knob::after { top: 11px; height: 9px; width: 2px; left: calc(50% - 1px); }
+.mini__knob .knob__face { inset: 18px; }
+.mini__knob .knob__face .ic { width: 13px; height: 13px; }
+
+.mini__glass {
+  min-width: 0;
+  min-height: 0;
+  height: 76px;
+  border-radius: 26px 26px 12px 12px / 18px 18px 12px 12px;
+}
+
+.mini__screen {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  gap: 4px;
+  padding: 4px 12px 5px 14px;
+  border-radius: 23px 23px 9px 9px / 15px 15px 9px 9px;
+}
+
+.mini__top { display: flex; gap: 5px; align-items: center; }
+
+.mini__title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font: 500 var(--fs-xs)/1.3 var(--font-serif);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.mini__top .winbtn { width: 16px; height: 16px; }
+.mini__top .winbtn .ic { width: 9px; height: 9px; }
+
+.mini__wave { height: 16px; }
+.mini__bar { margin: 6px 0; }
+
+.mini__time {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  color: var(--muted);
+  font: 10px var(--font-mono);
+}
+
+.mini__leg { width: 26px; height: 16px; }
+.mini__leg::after { height: 4px; }
+.mini__leg--l { left: 70px; }
+.mini__leg--r { right: 70px; }
+
+/* The wave is a canvas (SVG lines cost far more CPU in WebKitGTK). */
+.mini__wave canvas { display: block; width: 100%; height: 100%; }
+
+/* Framed mode (Wayland): the window manager draws the frame, so the wood fills the window. */
+body.is-framed { background: var(--wood-edge); }
+body.is-framed .mini { margin-top: 2px; }
