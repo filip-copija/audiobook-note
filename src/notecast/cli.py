@@ -8,6 +8,7 @@ from collections.abc import Callable, Sequence
 
 from notecast import __version__, doctor
 from notecast.log import setup_logging
+from notecast.tts import commands as tts_commands
 
 
 def _run_doctor(_args: argparse.Namespace) -> int:
@@ -24,6 +25,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", metavar="COMMAND")
     doctor_parser = subparsers.add_parser("doctor", help="check the environment and app folders")
     doctor_parser.set_defaults(handler=_run_doctor)
+    tts_commands.register(subparsers)
     return parser
 
 

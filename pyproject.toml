@@ -27,9 +27,8 @@ dependencies = [
 piper = ["piper-tts"]
 whisper = ["faster-whisper"]
 gpu = ["nvidia-cublas-cu12", "nvidia-cudnn-cu12==9.*"]
-azure = ["azure-cognitiveservices-speech"]
 gui = ["pywebview"]
-dev = ["pytest", "ruff"]
+dev = ["pytest", "ruff", "mypy"]
 
 [project.scripts]
 notecast = "notecast.cli:main"
@@ -54,6 +53,15 @@ convention = "google"
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["D"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+
+# Piper is an optional extra; CI type-checks without it installed.
+[[tool.mypy.overrides]]
+module = ["piper_tts", "piper_tts.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

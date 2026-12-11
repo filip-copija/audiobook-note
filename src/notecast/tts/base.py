@@ -45,8 +45,10 @@ class RenderResult:
     Attributes:
         mp3_path: Final MP3 with ID3 chapters.
         m4b_path: Optional M4B, or None.
+        peaks_path: ``peaks.json`` with waveform peaks, next to the MP3.
         duration_s: Audio length.
         chapters: ``(title, start_s)`` pairs.
+        line_starts: ``(line_no, start_s)`` per utterance, keyed by script line.
         engine: Engine actually used.
         voice: Voice actually used.
         cached_lines: Lines served from the line cache.
@@ -55,8 +57,10 @@ class RenderResult:
 
     mp3_path: Path
     m4b_path: Path | None
+    peaks_path: Path
     duration_s: float
     chapters: tuple[tuple[str, float], ...]
+    line_starts: tuple[tuple[int, float], ...]
     engine: str
     voice: str
     cached_lines: int
