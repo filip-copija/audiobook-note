@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from notecast.config import STTSettings
-from notecast.jobs import JobCancelled
+from notecast.jobs import JobCancelled, JobManager
 from notecast.paths import AppPaths
 from notecast.stt import base, whisper
 from notecast.stt.base import Segment, Word
@@ -151,6 +151,43 @@ def test_transcribe_passes_language_and_word_timestamps(
     assert model.calls == [
         (SAMPLES, {"language": "en", "word_timestamps": True, "condition_on_previous_text": False})
     ]
+
+
+def test_segments_reach_job_data_in_a_real_job(
+    audio: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(whisper, "cuda_device_count", lambda: 0)
+    engine = WhisperEngine(
+        STTSettings(), model_factory=Factory([FakeModel(SEGMENTS)]), decoder=fake_decoder
+    )
+    seen: list[dict[str, Any]] = []
+    manager = JobManager()
+
+    class Spy:
+        def __init__(self, ctx: Any) -> None:
+            self.ctx = ctx
+            self.job_id = ctx.job_id
+
+        cancelled = False
+
+        def check(self) -> None:
+            self.ctx.check()
+
+        def report(self, progress: float, message: str | None = None, *, data: Any = None) -> None:
+            if data is not None:
+                seen.append(data)
+            self.ctx.report(progress, message, data=data)
+
+    try:
+        job_id = manager.submit("t", lambda ctx: engine.transcribe(audio, "pl", Spy(ctx)))  # type: ignore[arg-type]
+        job = manager.wait(job_id, timeout=10)
+    finally:
+        manager.shutdown()
+    assert seen == [
+        {"segment": {"start_s": 0.0, "end_s": 4.0, "text": "Ala ma kota."}, "segments": 1},
+        {"segment": {"start_s": 4.0, "end_s": 10.0, "text": "Kot ma Alę."}, "segments": 2},
+    ]
+    assert job.data == seen[-1]  # Job.data keeps the latest segment
 
 
 def test_cancel_between_segments(audio: Path, monkeypatch: pytest.MonkeyPatch) -> None:

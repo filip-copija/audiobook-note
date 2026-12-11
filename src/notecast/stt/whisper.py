@@ -12,6 +12,7 @@ PyAV 19 no longer accepts, and ffmpeg is a required system tool anyway.
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import logging
 import shutil
 import subprocess
@@ -36,6 +37,7 @@ DEVICES = ("auto", "cuda", "cpu")
 # float16 is the fast path on NVIDIA GPUs; int8 keeps CPU runs usable.
 COMPUTE_TYPES: dict[Device, str] = {"cuda": "float16", "cpu": "int8"}
 SAMPLE_RATE = 16000  # Whisper's input rate.
+AUTO_LANGUAGE = "auto"
 
 logger = logging.getLogger(__name__)
 
@@ -244,16 +246,17 @@ class WhisperEngine(STTEngine):
             # earlier text at the end of a recording, which verify would report as extra.
             raw_segments, info = self._model.transcribe(
                 audio,
-                language=language or None,
+                # Empty or "auto" lets Whisper detect the language.
+                language=None if language in ("", AUTO_LANGUAGE) else language,
                 word_timestamps=True,
                 condition_on_previous_text=False,
             )
             duration = float(getattr(info, "duration", 0.0) or 0.0)
+            report = _segment_reporter(ctx, duration)
             # faster-whisper decodes lazily: each next() runs the model on the next window.
             for raw in raw_segments:
                 segments.append(_segment(raw))
-                if duration > 0:
-                    ctx.report(raw.end / duration, f"{_clock(raw.end)} / {_clock(duration)}")
+                report(segments[-1], len(segments))
                 ctx.check()
         except RuntimeError as exc:
             # Missing CUDA libraries surface here; only a failure before any output is retried.
@@ -275,6 +278,39 @@ class _StartFailed(Exception):
     def __init__(self, original: RuntimeError) -> None:
         super().__init__(str(original))
         self.original = original
+
+
+def _segment_reporter(ctx: JobContext, duration: float) -> Callable[[Segment, int], None]:
+    """Returns a callback that reports a finished segment as progress and as ``data``.
+
+    The segment goes into ``Job.data["segment"]`` so a viewer can show the text
+    while the job runs. Contexts written before structured progress take
+    ``(progress, message)`` only and get just the progress.
+    """
+    with_data = _accepts_data(ctx.report)
+
+    def report(segment: Segment, count: int) -> None:
+        progress = segment.end_s / duration if duration > 0 else 0.0
+        message = f"{_clock(segment.end_s)} / {_clock(duration)}" if duration > 0 else None
+        if not with_data:
+            if duration > 0:
+                ctx.report(progress, message)
+            return
+        data = {
+            "segment": {"start_s": segment.start_s, "end_s": segment.end_s, "text": segment.text},
+            "segments": count,
+        }
+        ctx.report(progress, message, data=data)
+
+    return report
+
+
+def _accepts_data(report: Callable[..., None]) -> bool:
+    try:
+        params = inspect.signature(report).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(p.name == "data" or p.kind is inspect.Parameter.VAR_KEYWORD for p in params)
 
 
 def _segment(raw: Any) -> Segment:
