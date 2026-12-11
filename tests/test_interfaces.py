@@ -1,5 +1,4 @@
 import dataclasses
-from pathlib import Path
 
 import pytest
 
@@ -42,18 +41,15 @@ def test_field_lists_match_design() -> None:
         "engine", "voice", "cached_lines", "synthesized_lines",
     ]  # fmt: skip
     assert _field_names(stt_base.Transcript) == ["segments", "language", "engine", "model"]
-    assert _field_names(stt_base.Segment) == ["start_s", "end_s", "text"]
+    assert _field_names(stt_base.Segment) == ["start_s", "end_s", "text", "words"]
+    assert _field_names(stt_base.Word) == ["start_s", "end_s", "word"]
     assert _field_names(stt_base.VerifyReport) == ["match_pct", "diffs"]
     assert _field_names(stt_base.WordDiff) == [
-        "op", "script_words", "heard_words", "approx_time_s",
+        "op", "line_no", "script_words", "heard_words", "approx_time_s",
     ]  # fmt: skip
     assert _field_names(library.Entry) == [
         "id", "kind", "title", "created_at", "duration_s", "engine", "voice", "dir",
-        "audio_file", "script_file", "source_path", "transcript_files", "verify_match_pct",
-        "position_s", "sync_status", "sync_error",
+        "audio_file", "peaks_file", "line_starts", "script_file", "source_path",
+        "transcript_files", "verify_match_pct", "position_s", "opened", "sync_status",
+        "sync_error",
     ]  # fmt: skip
-
-
-def test_add_entry_not_implemented(tmp_path: Path) -> None:
-    with pytest.raises(NotImplementedError):
-        library.add_entry("tts", "t", tmp_path / "a.mp3")

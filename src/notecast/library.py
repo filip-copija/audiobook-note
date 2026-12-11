@@ -1,16 +1,87 @@
-"""Library of rendered and transcribed audio (interface only for now)."""
+"""Library of rendered and transcribed audio.
+
+Every entry is a folder under the library dir (``Settings.library.dir``, by
+default ``AppPaths.library_dir``) holding its audio, side files and a
+``meta.json`` that mirrors the database row, so a synced copy describes
+itself. The SQLite index (``library.db``) lives in the data dir.
+
+``Library`` is a Repository over that index and the folders: callers never
+touch SQL or entry folders directly.
+"""
 
 from __future__ import annotations
 
 import dataclasses
+import datetime
+import json
+import logging
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import unicodedata
+import uuid
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, get_args
 
-from notecast.stt.base import Transcript
-from notecast.tts.base import RenderResult
+from notecast.config import Settings
+from notecast.config import load as load_settings
+from notecast.paths import AppPaths
 
 EntryKind = Literal["tts", "transcript"]
 SyncStatus = Literal["off", "pending", "synced", "error"]
+SortKey = Literal["created", "title", "duration"]
+
+DB_FILE_NAME = "library.db"
+META_FILE_NAME = "meta.json"
+TRASH_DIR_NAME = ".trash"
+AUDIO_STEM = "audio"
+SCRIPT_STEM = "script"
+TRANSCRIPT_STEM = "transcript"
+PEAKS_FILE_NAME = "peaks.json"
+_BUSY_TIMEOUT_MS = 5000
+_SLUG_MAX = 40
+_GIO_TIMEOUT_S = 30
+
+logger = logging.getLogger(__name__)
+
+# One script per schema version; ``PRAGMA user_version`` records how many ran.
+_MIGRATIONS: tuple[str, ...] = (
+    """
+    CREATE TABLE entries (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        title TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        duration_s REAL NOT NULL,
+        engine TEXT NOT NULL,
+        voice TEXT NOT NULL,
+        dir TEXT NOT NULL,
+        audio_file TEXT NOT NULL,
+        peaks_file TEXT,
+        line_starts TEXT NOT NULL DEFAULT '[]',
+        script_file TEXT,
+        source_path TEXT,
+        transcript_files TEXT NOT NULL DEFAULT '[]',
+        verify_match_pct REAL,
+        position_s REAL NOT NULL DEFAULT 0,
+        opened INTEGER NOT NULL DEFAULT 0,
+        sync_status TEXT NOT NULL DEFAULT 'off',
+        sync_error TEXT
+    );
+    CREATE INDEX entries_created_at ON entries (created_at);
+    """,
+)
+SCHEMA_VERSION = len(_MIGRATIONS)
+
+
+class EntryNotFound(KeyError):
+    """No library entry has the given id."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -18,20 +89,23 @@ class Entry:
     """One library item; stored in SQLite and mirrored in the entry's ``meta.json``.
 
     Attributes:
-        id: Unique id (also names the entry folder).
+        id: Unique id; also the entry folder's name.
         kind: ``tts`` (rendered from a script) or ``transcript``.
         title: Display title.
         created_at: ISO 8601 timestamp in UTC.
         duration_s: Audio length.
         engine: Engine that produced the audio or transcript.
         voice: TTS voice, or an empty string for transcripts.
-        dir: Entry folder.
+        dir: Entry folder (absolute).
         audio_file: Audio file name inside ``dir``.
+        peaks_file: Waveform peaks file name inside ``dir``, if any.
+        line_starts: ``(line_no, start_s)`` of every utterance, for rendered entries.
         script_file: Script file name inside ``dir``, if any.
         source_path: Where the input came from, if any.
         transcript_files: Transcript file names inside ``dir``.
         verify_match_pct: Last verification score, if verified.
         position_s: Saved playback position.
+        opened: Whether the entry was opened since it was added (the "ready" badge).
         sync_status: ``off``, ``pending``, ``synced`` or ``error``.
         sync_error: Last sync error message, if any.
     """
@@ -45,13 +119,433 @@ class Entry:
     voice: str
     dir: Path
     audio_file: str
+    peaks_file: str | None = None
+    line_starts: tuple[tuple[int, float], ...] = ()
     script_file: str | None = None
     source_path: str | None = None
     transcript_files: tuple[str, ...] = ()
     verify_match_pct: float | None = None
     position_s: float = 0.0
+    opened: bool = False
     sync_status: SyncStatus = "off"
     sync_error: str | None = None
+
+    @property
+    def audio_path(self) -> Path:
+        """Absolute path of the audio file."""
+        return self.dir / self.audio_file
+
+    def to_dict(self) -> dict[str, Any]:
+        """Returns a JSON-serializable view; ``dir`` is the folder name only.
+
+        This is exactly what ``meta.json`` holds, so a copied or synced folder
+        never carries an absolute local path.
+        """
+        data = dataclasses.asdict(self)
+        data["dir"] = self.dir.name
+        data["line_starts"] = [list(pair) for pair in self.line_starts]
+        data["transcript_files"] = list(self.transcript_files)
+        return data
+
+
+def library_root(settings: Settings | None = None, paths: AppPaths | None = None) -> Path:
+    """Returns the folder that holds the entry folders.
+
+    Args:
+        settings: User settings; None loads them from ``config.toml``.
+        paths: App directories; None builds them from the environment.
+
+    Returns:
+        ``settings.library.dir`` if set (``~`` expanded), else ``paths.library_dir``.
+    """
+    paths = paths or AppPaths.from_env()
+    settings = settings or load_settings(paths)
+    if settings.library.dir:
+        return Path(settings.library.dir).expanduser()
+    return paths.library_dir
+
+
+class Library:
+    """Repository over the SQLite index and the entry folders.
+
+    Each thread gets its own SQLite connection (WAL mode), so the job worker
+    and the UI thread can share one ``Library`` object.
+    """
+
+    def __init__(self, db_path: Path, root: Path) -> None:
+        """Opens the library, creating or migrating the database as needed.
+
+        Args:
+            db_path: SQLite database file.
+            root: Folder for the entry folders.
+
+        Raises:
+            RuntimeError: If the database was written by a newer app version.
+        """
+        self.db_path = db_path
+        self.root = root
+        self._local = threading.local()
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        root.mkdir(parents=True, exist_ok=True)
+        self._migrate()
+
+    @classmethod
+    def open(cls, settings: Settings | None = None, paths: AppPaths | None = None) -> Library:
+        """Opens the user's library at its configured location.
+
+        Args:
+            settings: User settings; None loads them.
+            paths: App directories; None builds them from the environment.
+
+        Returns:
+            The library.
+        """
+        paths = paths or AppPaths.from_env()
+        return cls(paths.data_dir / DB_FILE_NAME, library_root(settings, paths))
+
+    def close(self) -> None:
+        """Closes the calling thread's connection, if it has one."""
+        conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
+        if conn is not None:
+            conn.close()
+            self._local.conn = None
+
+    def __enter__(self) -> Library:
+        """Returns the library itself."""
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        """Closes the calling thread's connection."""
+        self.close()
+
+    def get(self, entry_id: str) -> Entry:
+        """Returns one entry.
+
+        Raises:
+            EntryNotFound: If no entry has this id.
+        """
+        row = self._conn().execute("SELECT * FROM entries WHERE id = ?", (entry_id,)).fetchone()
+        if row is None:
+            raise EntryNotFound(entry_id)
+        return self._entry(row)
+
+    def entries(
+        self,
+        query: str = "",
+        *,
+        sort: SortKey = "created",
+        descending: bool = True,
+        kind: EntryKind | None = None,
+    ) -> list[Entry]:
+        """Lists entries, optionally filtered by title and kind.
+
+        Args:
+            query: Case-insensitive text the title must contain; empty matches all.
+            sort: ``created``, ``title`` or ``duration``.
+            descending: Newest, longest or Z-first when True.
+            kind: Only entries of this kind, if given.
+
+        Returns:
+            The matching entries in the requested order.
+
+        Raises:
+            ValueError: If ``sort`` is unknown.
+        """
+        columns = {"created": "created_at", "title": "casefold(title)", "duration": "duration_s"}
+        if sort not in columns:
+            raise ValueError(f"unknown sort key {sort!r}; use one of {', '.join(columns)}")
+        order = "DESC" if descending else "ASC"
+        # Only whitelisted column expressions reach the SQL text; values are bound.
+        sql = (
+            "SELECT * FROM entries WHERE instr(casefold(title), casefold(?)) > 0"
+            " AND (? IS NULL OR kind = ?)"
+            f" ORDER BY {columns[sort]} {order}, rowid {order}"
+        )
+        rows = self._conn().execute(sql, (query, kind, kind)).fetchall()
+        return [self._entry(row) for row in rows]
+
+    def quick_check(self) -> str:
+        """Runs ``PRAGMA quick_check``; returns ``"ok"`` for a healthy database."""
+        rows = self._conn().execute("PRAGMA quick_check").fetchall()
+        return "; ".join(str(row[0]) for row in rows)
+
+    def add_entry(
+        self,
+        kind: EntryKind,
+        title: str,
+        audio_path: Path,
+        *,
+        duration_s: float,
+        engine: str,
+        voice: str = "",
+        script_path: Path | None = None,
+        source_path: Path | None = None,
+        peaks_path: Path | None = None,
+        line_starts: Sequence[tuple[int, float]] = (),
+        transcript_files: Sequence[Path] = (),
+    ) -> Entry:
+        """Copies the files into a new entry folder and records the entry.
+
+        Files get fixed names inside the folder (``audio.<ext>``,
+        ``script.<ext>``, ``transcript.<ext>``, ``peaks.json``); the inputs
+        are left in place.
+
+        Args:
+            kind: Entry kind.
+            title: Display title.
+            audio_path: Audio file to store.
+            duration_s: Audio length in seconds.
+            engine: Engine that produced the audio (``tts``) or the transcript.
+            voice: TTS voice; empty for transcripts.
+            script_path: Script the audio was rendered from, if any.
+            source_path: Original input location, recorded as given.
+            peaks_path: Waveform peaks JSON, if any.
+            line_starts: ``(line_no, start_s)`` per utterance, if any.
+            transcript_files: Exported transcripts (one per extension).
+
+        Returns:
+            The stored entry.
+
+        Raises:
+            ValueError: If ``kind`` is unknown or two transcripts share an extension.
+            FileNotFoundError: If an input file does not exist.
+        """
+        if kind not in get_args(EntryKind):
+            raise ValueError(f"unknown entry kind {kind!r}")
+        suffixes = [path.suffix.lower() for path in transcript_files]
+        if len(set(suffixes)) != len(suffixes):
+            raise ValueError("transcript files must have different extensions")
+        created = datetime.datetime.now(datetime.UTC)
+        entry_id = _new_id(title, created)
+        entry_dir = self.root / entry_id
+        entry_dir.mkdir(parents=True)
+        try:
+            entry = Entry(
+                id=entry_id,
+                kind=kind,
+                title=title,
+                created_at=created.isoformat(timespec="seconds"),
+                duration_s=float(duration_s),
+                engine=engine,
+                voice=voice,
+                dir=entry_dir,
+                audio_file=_copy_in(audio_path, entry_dir, AUDIO_STEM),
+                peaks_file=_copy_peaks(peaks_path, entry_dir) if peaks_path else None,
+                line_starts=_line_starts(line_starts),
+                script_file=_copy_in(script_path, entry_dir, SCRIPT_STEM) if script_path else None,
+                source_path=str(source_path) if source_path else None,
+                transcript_files=tuple(
+                    _copy_in(path, entry_dir, TRANSCRIPT_STEM) for path in transcript_files
+                ),
+            )
+            _write_meta(entry)
+            values = _row_values(entry)
+            columns = ", ".join(values)
+            marks = ", ".join("?" * len(values))
+            self._conn().execute(
+                f"INSERT INTO entries ({columns}) VALUES ({marks})", tuple(values.values())
+            )
+        except BaseException:
+            shutil.rmtree(entry_dir, ignore_errors=True)
+            raise
+        logger.info("library: added %s entry %s", kind, entry_id)
+        return entry
+
+    def rename(self, entry_id: str, title: str) -> Entry:
+        """Changes an entry's display title (the folder keeps its name).
+
+        Raises:
+            EntryNotFound: If no entry has this id.
+            ValueError: If the title is blank.
+        """
+        if not title.strip():
+            raise ValueError("title must not be empty")
+        return self._update(entry_id, title=title)
+
+    def set_position(self, entry_id: str, position_s: float) -> Entry:
+        """Stores the playback position (negative values become 0).
+
+        Raises:
+            EntryNotFound: If no entry has this id.
+        """
+        return self._update(entry_id, position_s=max(0.0, float(position_s)))
+
+    def mark_opened(self, entry_id: str, opened: bool = True) -> Entry:
+        """Sets the ``opened`` flag, which clears the "ready" badge.
+
+        Raises:
+            EntryNotFound: If no entry has this id.
+        """
+        return self._update(entry_id, opened=opened)
+
+    def remove(self, entry_id: str) -> None:
+        """Deletes an entry: its folder goes to the trash and its row is dropped.
+
+        Raises:
+            EntryNotFound: If no entry has this id.
+        """
+        entry = self.get(entry_id)
+        if entry.dir.exists():
+            self._trash(entry.dir)
+        self._conn().execute("DELETE FROM entries WHERE id = ?", (entry_id,))
+        logger.info("library: removed entry %s", entry_id)
+
+    def replace_audio(
+        self,
+        entry_id: str,
+        new_file: Path,
+        *,
+        duration_s: float | None = None,
+        peaks_path: Path | None = None,
+        line_starts: Sequence[tuple[int, float]] | None = None,
+    ) -> Entry:
+        """Swaps in a regenerated recording; the old audio goes to the trash.
+
+        ``new_file`` is moved into the entry folder. The old verification score
+        no longer describes the audio, so it is cleared.
+
+        Args:
+            entry_id: Entry to update.
+            new_file: The new audio file.
+            duration_s: New length, if it changed.
+            peaks_path: New waveform peaks, if any (replaces the old file).
+            line_starts: New utterance start times, if any.
+
+        Returns:
+            The updated entry.
+
+        Raises:
+            EntryNotFound: If no entry has this id.
+            FileNotFoundError: If ``new_file`` does not exist.
+        """
+        entry = self.get(entry_id)
+        if not new_file.is_file():
+            raise FileNotFoundError(new_file)
+        if entry.audio_path.exists():
+            self._trash(entry.audio_path)
+        audio_file = AUDIO_STEM + new_file.suffix.lower()
+        shutil.move(new_file, entry.dir / audio_file)
+        changes: dict[str, Any] = {"audio_file": audio_file, "verify_match_pct": None}
+        if duration_s is not None:
+            changes["duration_s"] = float(duration_s)
+        if peaks_path is not None:
+            changes["peaks_file"] = _copy_peaks(peaks_path, entry.dir)
+        if line_starts is not None:
+            changes["line_starts"] = _line_starts(line_starts)
+        logger.info("library: replaced audio of entry %s", entry_id)
+        return self._update(entry_id, **changes)
+
+    def export(self, entry_id: str, dest_dir: Path) -> list[Path]:
+        """Copies an entry's audio, transcripts and script out of the library.
+
+        Files are named after the title (the script as ``<title>.script.<ext>``);
+        an existing file is never overwritten, a `` (2)`` suffix is added instead.
+
+        Args:
+            entry_id: Entry to export.
+            dest_dir: Target folder; created if missing.
+
+        Returns:
+            The written files.
+
+        Raises:
+            EntryNotFound: If no entry has this id.
+        """
+        entry = self.get(entry_id)
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        stem = _safe_file_stem(entry.title)
+        names = [(name, Path(name).suffix) for name in (entry.audio_file, *entry.transcript_files)]
+        if entry.script_file:
+            names.append((entry.script_file, f".{SCRIPT_STEM}{Path(entry.script_file).suffix}"))
+        written = []
+        for name, suffix in names:
+            target = _free_path(dest_dir / f"{stem}{suffix}")
+            shutil.copy2(entry.dir / name, target)
+            written.append(target)
+        return written
+
+    def show_in_folder(self, entry_id: str) -> None:
+        """Opens the entry folder in the system file manager.
+
+        Raises:
+            EntryNotFound: If no entry has this id.
+            OSError: If no file manager can be started.
+        """
+        folder = self.get(entry_id).dir
+        if sys.platform == "win32":
+            os.startfile(folder)  # type: ignore[attr-defined,unused-ignore]
+            return
+        opener = "open" if sys.platform == "darwin" else "xdg-open"
+        # Popen, not run: the file manager may keep running after we return.
+        subprocess.Popen(
+            [opener, str(folder)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+
+    def _conn(self) -> sqlite3.Connection:
+        conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
+        if conn is None:
+            # Autocommit: each statement is its own transaction; migrations open explicit ones.
+            conn = sqlite3.connect(self.db_path, isolation_level=None)
+            conn.row_factory = sqlite3.Row
+            conn.execute(f"PRAGMA busy_timeout = {_BUSY_TIMEOUT_MS}")
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.create_function("casefold", 1, _casefold, deterministic=True)
+            self._local.conn = conn
+        return conn
+
+    def _migrate(self) -> None:
+        conn = self._conn()
+        version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+        if version > SCHEMA_VERSION:
+            raise RuntimeError(
+                f"{self.db_path} has schema {version}, newer than this app ({SCHEMA_VERSION})"
+            )
+        for number, script in enumerate(_MIGRATIONS[version:], start=version + 1):
+            # One transaction per step, so a failed step leaves the previous version intact.
+            conn.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {number};\nCOMMIT;")
+            logger.info("library: migrated %s to schema %d", self.db_path, number)
+
+    def _update(self, entry_id: str, **changes: Any) -> Entry:
+        entry = dataclasses.replace(self.get(entry_id), **changes)
+        values = _row_values(entry)
+        assignments = ", ".join(f"{column} = ?" for column in values)
+        self._conn().execute(
+            f"UPDATE entries SET {assignments} WHERE id = ?", (*values.values(), entry_id)
+        )
+        _write_meta(entry)
+        return entry
+
+    def _trash(self, path: Path) -> None:
+        if _system_trash(path):
+            return
+        trash_dir = self.root / TRASH_DIR_NAME
+        trash_dir.mkdir(exist_ok=True)
+        target = _free_path(trash_dir / f"{path.parent.name}-{path.name}")
+        shutil.move(path, target)
+        logger.info("library: moved %s to %s", path, target)
+
+    def _entry(self, row: sqlite3.Row) -> Entry:
+        return Entry(
+            id=row["id"],
+            kind=row["kind"],
+            title=row["title"],
+            created_at=row["created_at"],
+            duration_s=row["duration_s"],
+            engine=row["engine"],
+            voice=row["voice"],
+            dir=self.root / row["dir"],
+            audio_file=row["audio_file"],
+            peaks_file=row["peaks_file"],
+            line_starts=_line_starts(json.loads(row["line_starts"])),
+            script_file=row["script_file"],
+            source_path=row["source_path"],
+            transcript_files=tuple(json.loads(row["transcript_files"])),
+            verify_match_pct=row["verify_match_pct"],
+            position_s=row["position_s"],
+            opened=bool(row["opened"]),
+            sync_status=row["sync_status"],
+            sync_error=row["sync_error"],
+        )
 
 
 def add_entry(
@@ -59,26 +553,115 @@ def add_entry(
     title: str,
     audio_path: Path,
     *,
+    duration_s: float,
+    engine: str,
+    voice: str = "",
     script_path: Path | None = None,
     source_path: Path | None = None,
-    render: RenderResult | None = None,
-    transcript: Transcript | None = None,
+    peaks_path: Path | None = None,
+    line_starts: Sequence[tuple[int, float]] = (),
+    transcript_files: Sequence[Path] = (),
 ) -> Entry:
-    """Copies the files into a new entry folder and records the entry.
+    """Adds an entry to the user's library; see ``Library.add_entry``."""
+    with Library.open() as library:
+        return library.add_entry(
+            kind,
+            title,
+            audio_path,
+            duration_s=duration_s,
+            engine=engine,
+            voice=voice,
+            script_path=script_path,
+            source_path=source_path,
+            peaks_path=peaks_path,
+            line_starts=line_starts,
+            transcript_files=transcript_files,
+        )
 
-    Args:
-        kind: Entry kind.
-        title: Display title.
-        audio_path: Audio file to store.
-        script_path: Script the audio was rendered from, if any.
-        source_path: Original input location, if any.
-        render: Render outcome for ``tts`` entries.
-        transcript: Transcript for ``transcript`` entries.
 
-    Returns:
-        The stored entry.
+def _row_values(entry: Entry) -> dict[str, Any]:
+    data = entry.to_dict()
+    data["line_starts"] = json.dumps(data["line_starts"])
+    data["transcript_files"] = json.dumps(data["transcript_files"], ensure_ascii=False)
+    data["opened"] = int(entry.opened)
+    return data
 
-    Raises:
-        NotImplementedError: Always, until library storage is implemented.
-    """
-    raise NotImplementedError("library storage is not implemented yet")
+
+def _line_starts(pairs: Sequence[Sequence[float]]) -> tuple[tuple[int, float], ...]:
+    return tuple((int(line_no), float(start_s)) for line_no, start_s in pairs)
+
+
+def _write_meta(entry: Entry) -> None:
+    # Temp file + rename, so a synced or crashed copy never holds half a file.
+    fd, tmp_name = tempfile.mkstemp(dir=entry.dir, prefix=".meta-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            json.dump(entry.to_dict(), file, ensure_ascii=False, indent=2)
+            file.write("\n")
+        os.replace(tmp_name, entry.dir / META_FILE_NAME)
+    except BaseException:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
+
+
+def _copy_in(source: Path, entry_dir: Path, stem: str) -> str:
+    name = stem + source.suffix.lower()
+    shutil.copy2(source, entry_dir / name)
+    return name
+
+
+def _copy_peaks(source: Path, entry_dir: Path) -> str:
+    shutil.copy2(source, entry_dir / PEAKS_FILE_NAME)
+    return PEAKS_FILE_NAME
+
+
+def _system_trash(path: Path) -> bool:
+    """Moves ``path`` to the desktop trash with ``gio trash``; False if that fails."""
+    gio = shutil.which("gio")
+    if gio is None:
+        return False
+    try:
+        result = subprocess.run(
+            [gio, "trash", "--", str(path)],
+            capture_output=True,
+            text=True,
+            timeout=_GIO_TIMEOUT_S,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        logger.warning("library: gio trash failed for %s: %s", path, exc)
+        return False
+    if result.returncode != 0 or path.exists():
+        logger.warning("library: gio trash failed for %s: %s", path, result.stderr.strip())
+        return False
+    return True
+
+
+def _new_id(title: str, created: datetime.datetime) -> str:
+    slug = _slug(title)[:_SLUG_MAX].strip("-") or "nagranie"
+    return f"{created:%Y%m%d-%H%M%S}-{slug}-{uuid.uuid4().hex[:6]}"
+
+
+def _slug(text: str) -> str:
+    # NFKD drops most accents; "ł" has no decomposition, so map it first.
+    folded = unicodedata.normalize("NFKD", text.replace("ł", "l").replace("Ł", "L"))
+    ascii_text = folded.encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^a-z0-9]+", "-", ascii_text.lower()).strip("-")
+
+
+def _safe_file_stem(title: str) -> str:
+    # Keep Polish letters (file managers show them fine); drop only path-hostile characters.
+    stem = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", title).strip(" .")
+    return stem or "nagranie"
+
+
+def _free_path(path: Path) -> Path:
+    candidate, number = path, 2
+    while candidate.exists():
+        candidate = path.with_name(f"{path.stem} ({number}){path.suffix}")
+        number += 1
+    return candidate
+
+
+def _casefold(value: object) -> str:
+    return "" if value is None else str(value).casefold()

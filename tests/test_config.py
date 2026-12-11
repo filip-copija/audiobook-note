@@ -60,3 +60,23 @@ def test_invalid_toml_raises(isolated_home: Path) -> None:
 def test_no_secret_fields() -> None:
     names = {key for section in Settings().to_dict().values() for key in section}
     assert not any(word in name for name in names for word in ("key", "token", "password"))
+
+
+def test_library_dir_round_trip(isolated_home: Path) -> None:
+    assert Settings().library.dir == ""
+    custom = dataclasses.replace(Settings(), library=config.LibrarySettings(dir="/media/nagrania"))
+    config.save(custom)
+    assert config.load().library.dir == "/media/nagrania"
+
+
+def test_old_azure_region_still_loads(
+    isolated_home: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = config.config_path()
+    path.parent.mkdir(parents=True)
+    path.write_text('[stt]\nmodel_cpu = "base"\nazure_region = "westeurope"\n', encoding="utf-8")
+    with caplog.at_level(logging.WARNING, logger="notecast.config"):
+        settings = config.load()
+    assert settings.stt.model_cpu == "base"
+    assert not hasattr(settings.stt, "azure_region")
+    assert "stt.azure_region" in caplog.text

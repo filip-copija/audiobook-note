@@ -43,14 +43,25 @@ class TTSSettings:
 
 @dataclasses.dataclass(frozen=True)
 class STTSettings:
-    """Transcription settings. The Azure key is kept in the keyring, not here."""
+    """Transcription settings (local Whisper)."""
 
     engine: str = "whisper"
     model_gpu: str = "large-v3-turbo"
     model_cpu: str = "small"
     device: str = "auto"
     language: str = "pl"
-    azure_region: str = ""
+
+
+@dataclasses.dataclass(frozen=True)
+class LibrarySettings:
+    """Library settings.
+
+    Attributes:
+        dir: Folder for the entry folders; empty means ``AppPaths.library_dir``.
+            The SQLite index always stays in the data dir.
+    """
+
+    dir: str = ""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -75,6 +86,7 @@ class Settings:
 
     tts: TTSSettings = dataclasses.field(default_factory=TTSSettings)
     stt: STTSettings = dataclasses.field(default_factory=STTSettings)
+    library: LibrarySettings = dataclasses.field(default_factory=LibrarySettings)
     sync: SyncSettings = dataclasses.field(default_factory=SyncSettings)
     ui: UISettings = dataclasses.field(default_factory=UISettings)
 

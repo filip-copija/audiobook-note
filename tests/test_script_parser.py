@@ -4,9 +4,11 @@ from pathlib import Path
 import pytest
 
 from notecast.script_parser import (
+    MESSAGES,
     Chapter,
     Pause,
     ScriptError,
+    ScriptIssue,
     Utterance,
     parse,
     parse_file,
@@ -111,6 +113,111 @@ def test_non_utf8_file(tmp_path: Path) -> None:
     with pytest.raises(ScriptError) as excinfo:
         parse_file(path)
     assert excinfo.value.line_no == 5
+
+
+def _issues(text: str) -> list[tuple[int, str]]:
+    with pytest.raises(ScriptError) as excinfo:
+        parse(text)
+    return [(issue.line_no, issue.code) for issue in excinfo.value.issues]
+
+
+def test_three_issues_reported_together() -> None:
+    text = HEADER + "L: a\n[PAUZA: 1,5]\n[ROZDZIAŁ: X]\nB: b\nL: c\n"
+    with pytest.raises(ScriptError) as excinfo:
+        parse(text)
+    error = excinfo.value
+    assert [(i.line_no, i.code) for i in error.issues] == [
+        (6, "pause_comma"),
+        (7, "tag_diacritics"),
+        (8, "speaker_unknown"),
+    ]
+    assert error.issues[0].params == {"value": "1,5", "fixed": "1.5"}
+    assert error.issues[1].params == {"tag": "ROZDZIAŁ", "expected": "ROZDZIAL"}
+    assert error.issues[2].params == {"speaker": "B"}
+    assert error.line_no == 6
+    assert error.message == error.issues[0].message
+    assert str(error).splitlines() == [str(issue) for issue in error.issues]
+    assert (
+        str(error).splitlines()[0]
+        == "linia 6: pauza '1,5' ma przecinek (użyj kropki: [PAUZA: 1.5])"
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("# TRYB: lektor\nL: a\n", [(1, "title_missing")]),
+        ("# TYTUL:\nL: a\n", [(1, "title_missing")]),
+        (HEADER + "L: a\n# TRYB: lektor\n", [(6, "header_late")]),
+        ("# TYTUL: T\n# bez dwukropka\n", [(2, "header_format")]),
+        ("# TYTUL: T\n# TYTUŁ: x\n", [(2, "header_key")]),
+        ("# TYTUL: T\n# TYTUL: U\n", [(2, "header_duplicate")]),
+        ("# TYTUL: T\n# TRYB: radio\n", [(2, "mode")]),
+        ("# TYTUL: T\n# WERSJA: 2\n", [(2, "version")]),
+        ("# TYTUL: T\n# GLOSY: L=dziecko\n", [(2, "voices_format")]),
+        ("# TYTUL: T\n# GLOSY: L=meski L=zenski\n", [(2, "voices_duplicate")]),
+        ("# TYTUL: T\n# GLOSY:\n", [(2, "voices_empty")]),
+        (HEADER + "L:\n", [(5, "utterance_empty")]),
+        (HEADER + "[ROZDZIAL:  ]\n", [(5, "chapter_empty")]),
+        (HEADER + "[MUZYKA: x]\n", [(5, "tag_unknown")]),
+        (HEADER + "[ROZDZIAL bez dwukropka]\n", [(5, "tag_unknown")]),
+        (HEADER + "[pauza: x]\n", [(5, "pause_nan")]),
+        (HEADER + "[PAUZA: 1,5,5]\n", [(5, "pause_nan")]),
+        (HEADER + "[PAUZA: 0]\n", [(5, "pause_range")]),
+        (HEADER + "[PAUZA: nan]\n", [(5, "pause_range")]),
+        (HEADER + "tekst\n", [(5, "line_unknown")]),
+    ],
+)
+def test_issue_codes(text: str, expected: list[tuple[int, str]]) -> None:
+    assert _issues(text) == expected
+
+
+def test_every_issue_on_every_line_is_collected() -> None:
+    text = (
+        "# TRYB: lektor\n# AUTOR: x\n\nL: dobrze\nB: źle\n[PAUZA: -1]\nL:\n"
+        "luźny tekst\n# WERSJA: 1\n[ROZDZIAL: Dalej]\nL: znowu dobrze\n"
+    )
+    assert _issues(text) == [
+        (1, "title_missing"),
+        (2, "header_key"),
+        (5, "speaker_unknown"),
+        (6, "pause_range"),
+        (7, "utterance_empty"),
+        (8, "line_unknown"),
+        (9, "header_late"),
+    ]
+
+
+def test_broken_voices_do_not_flag_every_speaker() -> None:
+    assert _issues("# TYTUL: T\n# GLOSY: X=meski\nL: a\nA: b\n") == [(2, "voices_format")]
+    assert _issues("# TYTUL: T\n# TRYB: radio\nA: a\n") == [(2, "mode")]
+
+
+def test_issue_messages_cover_every_code() -> None:
+    params = {"key": "K", "value": "v", "token": "t", "speaker": "B", "tag": "T",
+              "expected": "E", "fixed": "f", "max": "60"}  # fmt: skip
+    for code in MESSAGES:
+        message = ScriptIssue(3, code, params).message
+        assert message and "{" not in message
+    assert str(ScriptIssue(3, "chapter_empty")) == "linia 3: pusta nazwa rozdziału"
+
+
+def test_script_error_needs_issues() -> None:
+    with pytest.raises(ValueError):
+        ScriptError([])
+
+
+def test_issues_never_change_the_text() -> None:
+    text = HEADER + "L: [PAUZA: 1,5] zostaje w tekście\n"
+    assert parse(text).utterances[0].text == "[PAUZA: 1,5] zostaje w tekście"
+
+
+def test_non_utf8_file_code(tmp_path: Path) -> None:
+    path = tmp_path / "cp1250.txt"
+    path.write_bytes((HEADER + "L: zażółć\n").encode("cp1250"))
+    with pytest.raises(ScriptError) as excinfo:
+        parse_file(path)
+    assert [(i.line_no, i.code) for i in excinfo.value.issues] == [(5, "encoding")]
 
 
 WORDS = (
