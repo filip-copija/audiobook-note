@@ -1,5 +1,4 @@
 import dataclasses
-from pathlib import Path
 
 import pytest
 
@@ -50,11 +49,7 @@ def test_field_lists_match_design() -> None:
     ]  # fmt: skip
     assert _field_names(library.Entry) == [
         "id", "kind", "title", "created_at", "duration_s", "engine", "voice", "dir",
-        "audio_file", "script_file", "source_path", "transcript_files", "verify_match_pct",
-        "position_s", "sync_status", "sync_error",
+        "audio_file", "peaks_file", "line_starts", "script_file", "source_path",
+        "transcript_files", "verify_match_pct", "position_s", "opened", "sync_status",
+        "sync_error",
     ]  # fmt: skip
-
-
-def test_add_entry_not_implemented(tmp_path: Path) -> None:
-    with pytest.raises(NotImplementedError):
-        library.add_entry("tts", "t", tmp_path / "a.mp3")
